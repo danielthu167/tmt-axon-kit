@@ -1,0 +1,381 @@
+#!/usr/bin/env bash
+# SessionStart hook for axon plugin
+
+set -euo pipefail
+
+# Determine plugin root directory
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PLUGIN_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+# The host hands this hook a JSON payload on stdin, and it carries the one thing
+# nothing else on this machine knows: the identity of THIS chat session. Read it
+# once, here, before anything else consumes stdin. Guarded on a terminal so a
+# hand-run hook returns instead of blocking on a keyboard that will never type.
+# Same idiom as hooks/pre-tool-use, plus a timeout. Session start is the one place
+# where stalling costs the ENTIRE payload -- digest, shim path, state block,
+# profile, hygiene -- and no host in this repo has a documented guarantee that it
+# closes this pipe. Two seconds is far longer than a local host needs and short
+# enough that a session never appears to hang.
+#
+# Caveat worth knowing: keeping the partial input already read when `-t` expires is
+# bash >= 4.2 behaviour, and a stock macOS /bin/bash is 3.2. So on an old shell, a
+# host that writes its payload and then holds the pipe open yields NO token and no
+# warning -- the silent-death shape this file already guards against elsewhere. Every
+# host observed here closes the pipe, which is why this is a comment and not a
+# rewrite; revisit it if one ever does not.
+hook_input=""
+if [ ! -t 0 ]; then
+  IFS= read -r -t 2 -d '' hook_input || true
+fi
+
+# Hand the agent the one literal path the PreToolUse hook auto-approves. That hook
+# trusts only its own real script (realpath equality), and the path carries a
+# version segment that changes on every release -- so an agent that reconstructs
+# it from memory gets an approval prompt for a file that does not exist. Emitting
+# it costs nothing and removes the guesswork. Stay silent if it is missing rather
+# than teaching a wrong path.
+CANONICAL_SHIM="${PLUGIN_ROOT}/scripts/axon-state.cmd"
+# A Codex runtime that runs this hook does so from its versioned plugin cache, and
+# its sandbox refuses to exec a shim there ("permission denied" on a 0755 file).
+# The installer mirrors the runtime to a release-stable bundle for exactly this, so
+# hand that path out instead -- but only when it is really there and executable.
+# Keyed on the plugin root, not on HOME: an installed Claude plugin root is never
+# under `.codex/plugins`, so its path stays the one pre-tool-use trusts. A Codex
+# home relocated elsewhere is not detected here; the exit-126 fallback in
+# skills/task-state/references/sandbox-errors.md covers that at call time.
+STATE_SHIM="$CANONICAL_SHIM"
+case "${PLUGIN_ROOT}/" in
+  */.codex/plugins/*)
+    CODEX_BUNDLE_SHIM="${HOME:-}/.axon/codex/axon/scripts/axon-state.cmd"
+    if [ -f "$CODEX_BUNDLE_SHIM" ] && [ -x "$CODEX_BUNDLE_SHIM" ]; then
+      STATE_SHIM="$CODEX_BUNDLE_SHIM"
+    fi
+    ;;
+esac
+shim_note=""
+if [ -f "$CANONICAL_SHIM" ]; then
+  shim_note=$'\n\nAXON state CLI. Copy this absolute path verbatim for every state call. Do not shorten it, retype it from memory, or guess the version segment.\n<AXON-STATE-CLI>'"$STATE_SHIM"$'</AXON-STATE-CLI>'
+fi
+
+# Cursor Agent Shell often blocks direct exec of a shim outside the workspace (exit 126)
+# even when the hook would auto-allow the same path bare. Emit a copy-paste bash wrap
+# using the stable common bundle when the host is Cursor and that bundle exists.
+cursor_invoke_note=""
+if [ -n "${CURSOR_PLUGIN_ROOT:-}" ]; then
+  CURSOR_BUNDLE_SHIM="${HOME}/.axon/cursor/axon/scripts/axon-state.cmd"
+  if [ -f "$CURSOR_BUNDLE_SHIM" ]; then
+    cursor_invoke_note=$'\n\nCursor Agent Shell — routine AXON state CLI: use bash-wrap first. Direct bare exec of a path outside the workspace often exits 126; do not request required_permissions all before trying bash wrap. <AXON-STATE-CLI> is for hook path matching; on Cursor prefer the line below, not bare shim exec.\n<AXON-CURSOR-STATE-INVOKE>bash '"$CURSOR_BUNDLE_SHIM"$' --repo . <verb> …</AXON-CURSOR-STATE-INVOKE>'
+  fi
+fi
+
+# Hand the agent the command hygiene rules at session start. They decide whether
+# routine shell calls cost the user an approval prompt, but they live in the
+# task-state skill, which only loads when a command touches task state -- so
+# ad-hoc work (the shape that trips the host's command analysis most often) never
+# saw them.
+#
+# Delivered in two tiers, because emitting the rules is not the same as landing
+# them in the agent's context. A host that finds this payload too large persists
+# it to a file and injects only the first couple of kilobytes, so anything at the
+# tail is written and then thrown away. The condensed digest therefore goes
+# FIRST, ahead of even the plugin introduction, and is small enough to survive
+# any truncation worth the name; the full section follows for hosts that take the
+# whole payload. Either tier missing simply omits its note.
+# TASK-383: the long form is built only when AXON_SESSION_CONTEXT_MAX_BYTES is
+# explicitly set. A short introduction no longer pushes it over the cap, so it
+# would return silently; the digest carries the same six rules and the long form
+# stays in skills/task-state/SKILL.md.
+DIGEST_SOURCE="${PLUGIN_ROOT}/skills/task-state/command-hygiene-digest.md"
+digest_note=""
+if [ -f "$DIGEST_SOURCE" ]; then
+  digest_body=$(cat "$DIGEST_SOURCE" 2>/dev/null || true)
+  if [ -n "$digest_body" ]; then
+    digest_note=$'<AXON-COMMAND-HYGIENE>\n'"$digest_body"$'\n</AXON-COMMAND-HYGIENE>\n\n'
+  fi
+fi
+
+HYGIENE_SOURCE="${PLUGIN_ROOT}/skills/task-state/SKILL.md"
+hygiene_note=""
+if [ -n "${AXON_SESSION_CONTEXT_MAX_BYTES:-}" ] && [ -f "$HYGIENE_SOURCE" ]; then
+  hygiene_section=$(awk 'f && /^## / {exit} /^## Command hygiene/ {f=1} f' "$HYGIENE_SOURCE" 2>/dev/null || true)
+  if [ -n "$hygiene_section" ]; then
+    hygiene_note=$'\n\n<AXON-COMMAND-HYGIENE-FULL>\nThe long form of the rules above.\n\n'"$hygiene_section"$'\n</AXON-COMMAND-HYGIENE-FULL>'
+  fi
+fi
+
+find_py() {
+  if command -v py >/dev/null 2>&1; then echo "py -3"; return; fi
+  if command -v python3 >/dev/null 2>&1; then echo "python3"; return; fi
+  if command -v python >/dev/null 2>&1; then echo "python"; return; fi
+  echo ""
+}
+
+# Read the short bootstrap; fall back to the full skill when it is absent or empty (TASK-383)
+BOOTSTRAP_SOURCE="${PLUGIN_ROOT}/skills/using-axon/session-bootstrap.md"
+if [ -s "$BOOTSTRAP_SOURCE" ]; then
+  using_axon_content=$(cat "$BOOTSTRAP_SOURCE" 2>&1 || echo "Error reading using-axon bootstrap")
+  intro_framing="**Below is the short session bootstrap of your 'axon:using-axon' skill. Load 'axon:using-axon' with the 'Skill' tool for the rest; for all other skills, use the 'Skill' tool too:**"
+else
+  using_axon_content=$(cat "${PLUGIN_ROOT}/skills/using-axon/SKILL.md" 2>&1 || echo "Error reading using-axon skill")
+  intro_framing="**Below is the full content of your 'axon:using-axon' skill - your introduction to this plugin. For all other skills, use the 'Skill' tool:**"
+fi
+
+# Read the global AXON profile once per session (name/addressing/language). This is
+# the Claude Code platform's load point; Codex/Antigravity read the file per command.
+# Go through the CLI so only the approved, non-sensitive fields are ever injected
+# (the engine filters out any stray hand-added keys like tokens).
+PYTHON_CMD="$(find_py)"
+if [ -n "$PYTHON_CMD" ]; then
+  profile_json=$($PYTHON_CMD "${PLUGIN_ROOT}/scripts/task_state.py" profile get 2>/dev/null || echo "")
+else
+  profile_json=""
+fi
+profile_note=""
+if [ -n "$profile_json" ] && [ "$profile_json" != "{}" ]; then
+  profile_note="\n\nAXON profile (apply persona/addressing; never echo or store sensitive data): ${profile_json}"
+fi
+
+# Hand the agent this session's focus-context id. Two sessions open on one
+# checkout otherwise share a single global focus pointer, so whichever creates a
+# task last silently steals the other's focus. Routing per session fixes that,
+# but only if the agent knows the id to pass -- and nothing it can compute
+# (checkout path, PID, cwd) distinguishes two windows on the same repo.
+#
+# Emitted only when the host actually named its session. Silence is the honest
+# answer everywhere else: the agent then omits --context and gets the legacy
+# global behaviour, which is unchanged, rather than an isolation claim the host
+# cannot back.
+session_context_note=""
+# Set unconditionally: `set -u` would abort the whole hook -- dropping the digest,
+# shim path, state block and profile with it -- if a later reader met this unset.
+session_context_id=""
+if [ -n "$PYTHON_CMD" ]; then
+  session_context_id=$(AXON_HOOK_INPUT="$hook_input" $PYTHON_CMD "${PLUGIN_ROOT}/scripts/session_context.py" 2>/dev/null || echo "")
+  if [ -n "$session_context_id" ]; then
+    session_context_note=$'\n\nAXON session focus context. Pass this verbatim as `--context <id>` on every state call that reads or moves task focus (preflight, resolve, create, select, next, status, list, report, continue, resume, lease, show, end) so this session keeps its own focused task. Never invent, edit, or reuse another session\'s id. It is also this session\'s identity: `lease` refuses a --holder that is not this id.\n<AXON-SESSION-CONTEXT>'"$session_context_id"$'</AXON-SESSION-CONTEXT>'
+  fi
+fi
+
+# Inject minimal active-task state so the agent does not re-explore after compact.
+# Fail-open: any failure (no interpreter, CLI error, empty JSON) leaves state_note empty.
+#
+# Scoped to THIS session's focus. Without `--context` the brief reports whatever
+# task the shared global pointer happens to hold, so a session would be handed its
+# own focus token and another session's task in the same payload -- and this hook
+# also fires on compact and resume, so it would re-steal orientation every time.
+# An empty context is the legacy no-token path and resolves to the global pointer,
+# exactly as before.
+state_note=""
+if [ -n "$PYTHON_CMD" ]; then
+  brief_json=$($PYTHON_CMD "${PLUGIN_ROOT}/scripts/task_state.py" --repo "$PWD" session-brief --json --context "$session_context_id" 2>/dev/null || echo "")
+  if [ -n "$brief_json" ] && [ "$brief_json" != "{}" ]; then
+    state_block=$(BRIEF="$brief_json" $PYTHON_CMD "${PLUGIN_ROOT}/scripts/format_session_brief.py" 2>/dev/null || echo "")
+    if [ -n "$state_block" ]; then
+      state_note=$'\n\n'"$state_block"
+    fi
+  fi
+fi
+
+# Carry the checkout's approved permissions into this worktree, before the first
+# turn. A host reads its project permission file from the checkout root, and a
+# linked worktree root has none -- so a session opened there re-approves
+# everything the main checkout already approved, down to writing the task's own
+# spec file.
+#
+# Done here rather than by telling the agent to run a command after `git worktree
+# add`: an instruction living in a skill file is not a thing that reliably
+# happens, which is the whole finding behind the digest work above. No-op in the
+# main checkout, on a host with no mergeable permission file, and when there is
+# nothing to inherit. Output is discarded -- this must never delay or break a
+# session start.
+if [ -n "$PYTHON_CMD" ]; then
+  $PYTHON_CMD "${PLUGIN_ROOT}/scripts/task_state.py" --repo "$PWD" worktree seed >/dev/null 2>&1 || true
+fi
+
+# Chat language (rule scope `lang.chat`, TASK-246). A prose line asking every
+# command to resolve it was not enough -- agents drifted to English -- so the
+# value rides in the never-shed opening. Tier `builtin` emits nothing: it means
+# "mirror the user", never "force en". Fail-open.
+chat_language_note=""
+if [ -n "$PYTHON_CMD" ]; then
+  chat_json=$($PYTHON_CMD "${PLUGIN_ROOT}/scripts/task_state.py" --repo "$PWD" policy enforce --scope lang.chat --json 2>/dev/null || echo "")
+  case "$chat_json" in
+    *'"tier": "builtin"'*) ;;
+    *'"decision": "lock"'*|*'"decision": "default"'*)
+      chat_value="${chat_json#*\"value\": \"}"
+      chat_value="${chat_value%%\"*}"
+      case "$chat_value" in
+        ''|*[!A-Za-z0-9_-]*) ;;
+        *)
+          chat_language_note="<AXON-CHAT-LANGUAGE>${chat_value}</AXON-CHAT-LANGUAGE>"$'\n'"Reply to the user in this language for the whole session, including structured-choice questions. Subagent reports, tool output and files read in another language do not change it. Code identifiers stay English."$'\n\n'
+          ;;
+      esac
+      ;;
+  esac
+fi
+
+# Default command (rule scope `command.default`): the AXON command a request runs
+# through when the user names none. Fixed block so it survives truncation; fail-open.
+default_command_note=""
+if [ -n "$PYTHON_CMD" ]; then
+  default_json=$($PYTHON_CMD "${PLUGIN_ROOT}/scripts/task_state.py" --repo "$PWD" policy enforce --scope command.default --json 2>/dev/null || echo "")
+  case "$default_json" in
+    *'"tier": "builtin"'*) ;;
+    *'"decision": "lock"'*|*'"decision": "default"'*)
+      default_value="${default_json#*\"value\": \"}"
+      default_value="${default_value%%\"*}"
+      case "$default_value" in
+        ''|*[!a-z-]*) ;;
+        *)
+          default_command_note="<AXON-DEFAULT-COMMAND>${default_value}</AXON-DEFAULT-COMMAND>"$'\n'"When the user asks for work without naming a command, run it as /axon:${default_value}. A command or workflow the user names wins."$'\n\n'
+          ;;
+      esac
+      ;;
+  esac
+fi
+
+# Improve mode (TASK-250): machine-global opt-in. Only when it is on does the agent
+# get the rule to report AXON's own rough edges. Fail-open: off or error = no block.
+improve_note=""
+if [ -n "$PYTHON_CMD" ]; then
+  improve_json=$($PYTHON_CMD "${PLUGIN_ROOT}/scripts/task_state.py" --repo "$PWD" improve status --json 2>/dev/null || echo "")
+  case "$improve_json" in
+    *'"enabled": true'*)
+      improve_note=$'\n\n<AXON-IMPROVE>\nImprove mode is ON on this machine. When AXON itself behaves badly -- you retry, work around a gate,\ncall an effect by hand, guess a path/command -- or you see a clear AXON optimization, run once:\n'"$STATE_SHIM"$' --repo . improve report --kind flow|suggestion --summary "<one line>" --detail "<what happened>"\nNever silent: on every `[axon-improve] created|noted TASK-NNN` line (yours or auto-filed), tell the user\nin one line and ask once whether to fix it now; keep working meanwhile. Never report the user\'s own\nproject bugs. Engine crashes and lifecycle refusals that are not caller/usage errors are filed automatically. Details: skills/task-state/references/improve-mode.md\n</AXON-IMPROVE>'
+      ;;
+  esac
+fi
+
+# Update notice (TASK-287): one line when the recorded source clone's origin carries a
+# newer AXON. Fail-open and off the critical path: this session only reads the cached
+# answer (no git); a detached refresh fetches -- at most once per 24h (1h after a
+# failure), 3s timeout -- so the next session sees the result.
+update_note=""
+if [ -n "$PYTHON_CMD" ]; then
+  update_line=$($PYTHON_CMD "${PLUGIN_ROOT}/scripts/task_state.py" --repo "$PWD" self-update check --notice --cache-only 2>/dev/null || echo "")
+  ( $PYTHON_CMD "${PLUGIN_ROOT}/scripts/task_state.py" --repo "$PWD" self-update check --notice </dev/null >/dev/null 2>&1 & ) 2>/dev/null || true
+  if [ -n "$update_line" ]; then
+    update_note=$'\n\n<AXON-UPDATE>\n'"${update_line}"$'\nMention this to the user once, in your first reply. Never run the update yourself.\n</AXON-UPDATE>'
+  fi
+fi
+
+# Escape string for JSON embedding using bash parameter substitution.
+# Each ${s//old/new} is a single C-level pass - orders of magnitude
+# faster than the character-by-character loop this replaces.
+escape_for_json() {
+    local s="$1"
+    s="${s//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    s="${s//$'\n'/\\n}"
+    s="${s//$'\r'/\\r}"
+    s="${s//$'\t'/\\t}"
+    printf '%s' "$s"
+}
+
+# A backstop against unbounded growth -- NOT the mechanism that delivers the
+# rules. What actually defends against truncation is the digest going first: a
+# host that finds the payload too large keeps only the opening, whatever the
+# opening happens to be. The only measurement we have is that 24.4KB was
+# persisted with a ~2KB preview; nothing tells us where the real threshold sits,
+# so a tight cap would trade a known loss (content deleted every session) for an
+# unproven gain. The cap therefore sits just under the one size observed to fail,
+# and shedding happens in this order:
+#
+#   1. the long-form hygiene section -- the digest above carries the same rules
+#   2. improve mode -- a machine-wide opt-in
+#   3. the tail of the introduction  -- loadable on demand via the Skill tool
+#
+# The digest, shim path, Cursor invoke block, session context, task state and profile are never shed:
+# they are either unobtainable elsewhere or the very thing truncation was eating.
+# The session context in particular exists nowhere else -- the agent cannot
+# recompute it, so shedding it would silently drop the session back to shared
+# global focus, which is the bug this delivers the fix for.
+# Measured on raw text; JSON escaping inflates the emitted payload somewhat.
+SESSION_CONTEXT_MAX_BYTES="${AXON_SESSION_CONTEXT_MAX_BYTES:-24576}"
+# Every other failure in this hook degrades to an empty note. Arithmetic on a
+# non-numeric value under `set -u` would instead abort the whole hook, dropping
+# the digest, the shim path, the state block and the profile at once -- a
+# fail-closed hole inside a hook that is fail-open everywhere else.
+case "$SESSION_CONTEXT_MAX_BYTES" in
+  ''|*[!0-9]*) SESSION_CONTEXT_MAX_BYTES=24576 ;;
+esac
+
+# Byte semantics, not character semantics: the host's limit is on bytes, and the
+# truncation below slices with the same operator that ${#var} measures, so both
+# must agree. Set once, deliberately, for the rest of the script.
+LC_ALL=C
+
+TRUNCATION_NOTICE=$'\n\n[Truncated to fit the session context budget. Load the full \'axon:using-axon\' skill with the Skill tool when you need the rest.]'
+
+fixed="${digest_note}${chat_language_note}${default_command_note}${profile_note}${state_note}${shim_note}${cursor_invoke_note}${session_context_note}${update_note}"
+budget=$((SESSION_CONTEXT_MAX_BYTES - ${#fixed}))
+if [ "$budget" -lt 0 ]; then
+  budget=0
+fi
+
+shed="${using_axon_content}${hygiene_note}${improve_note}"
+if [ "${#shed}" -gt "$budget" ]; then
+  hygiene_note=""
+fi
+shed="${using_axon_content}${improve_note}"
+if [ "${#shed}" -gt "$budget" ]; then
+  improve_note=""
+fi
+if [ "${#using_axon_content}" -gt "$budget" ]; then
+  if [ "$budget" -gt "${#TRUNCATION_NOTICE}" ]; then
+    keep=$((budget - ${#TRUNCATION_NOTICE}))
+    # Cutting by byte can land inside a multi-byte character -- the skill text is
+    # full of em dashes and arrows, and `keep` shifts every session because the
+    # state block carries variable-length task titles. The result would be
+    # invalid UTF-8 inside a JSON string: rendered as a replacement character by
+    # a lenient host, and grounds for dropping the entire context by a strict
+    # one. Back the cut off to the last plain-ASCII byte instead.
+    while [ "$keep" -gt 0 ]; do
+      tail_byte="${using_axon_content:$((keep - 1)):1}"
+      case "$tail_byte" in
+        [![:print:][:space:]]) keep=$((keep - 1)) ;;
+        *) break ;;
+      esac
+    done
+    using_axon_content="${using_axon_content:0:$keep}${TRUNCATION_NOTICE}"
+  else
+    # No room even for the introduction's opening. Everything that survives is
+    # in the fixed block above, which is the part that actually matters.
+    using_axon_content="${TRUNCATION_NOTICE#$'\n\n'}"
+  fi
+fi
+
+using_axon_escaped=$(escape_for_json "$using_axon_content")
+profile_note_escaped=$(escape_for_json "$profile_note")
+state_note_escaped=$(escape_for_json "$state_note")
+shim_note_escaped=$(escape_for_json "$shim_note")
+cursor_invoke_note_escaped=$(escape_for_json "$cursor_invoke_note")
+session_context_note_escaped=$(escape_for_json "$session_context_note")
+digest_note_escaped=$(escape_for_json "$digest_note")
+chat_language_note_escaped=$(escape_for_json "$chat_language_note")
+default_command_note_escaped=$(escape_for_json "$default_command_note")
+hygiene_note_escaped=$(escape_for_json "$hygiene_note")
+improve_note_escaped=$(escape_for_json "$improve_note")
+update_note_escaped=$(escape_for_json "$update_note")
+session_context="<EXTREMELY_IMPORTANT>\nYou have axon installed.\n\n${digest_note_escaped}${chat_language_note_escaped}${default_command_note_escaped}${intro_framing}\n\n${using_axon_escaped}${profile_note_escaped}${state_note_escaped}${shim_note_escaped}${cursor_invoke_note_escaped}${session_context_note_escaped}${update_note_escaped}${hygiene_note_escaped}${improve_note_escaped}\n</EXTREMELY_IMPORTANT>"
+
+# Output context injection as JSON.
+# Cursor hooks expect additional_context (snake_case).
+# Claude Code hooks expect hookSpecificOutput.additionalContext (nested).
+# Copilot CLI (v1.0.11+) and others expect additionalContext (top-level, SDK standard).
+# Claude Code reads BOTH additional_context and hookSpecificOutput without
+# deduplication, so we must emit only the field the current platform consumes.
+#
+# Uses printf instead of heredoc to work around bash 5.3+ heredoc hang.
+if [ -n "${CURSOR_PLUGIN_ROOT:-}" ]; then
+  # Cursor sets CURSOR_PLUGIN_ROOT (may also set CLAUDE_PLUGIN_ROOT)
+  printf '{\n  "additional_context": "%s"\n}\n' "$session_context" | cat
+elif [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -z "${COPILOT_CLI:-}" ]; then
+  # Claude Code sets CLAUDE_PLUGIN_ROOT without COPILOT_CLI
+  printf '{\n  "hookSpecificOutput": {\n    "hookEventName": "SessionStart",\n    "additionalContext": "%s"\n  }\n}\n' "$session_context" | cat
+else
+  # Copilot CLI (sets COPILOT_CLI=1) or unknown platform — SDK standard format
+  printf '{\n  "additionalContext": "%s"\n}\n' "$session_context" | cat
+fi
+
+exit 0

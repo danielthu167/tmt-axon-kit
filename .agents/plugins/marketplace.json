@@ -1,0 +1,20 @@
+{
+  "name": "tmt-plugins-official",
+  "interface": {
+    "displayName": "TMT Plugins Official"
+  },
+  "plugins": [
+    {
+      "name": "axon",
+      "source": {
+        "source": "local",
+        "path": "./plugins/axon"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

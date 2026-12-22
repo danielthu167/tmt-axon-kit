@@ -1,0 +1,49 @@
+---
+description: "Use AXON Kit's persistent development workflow in this repository"
+alwaysApply: true
+---
+
+# AXON Kit for Cursor
+
+When the user invokes an `axon-*` command or asks to use AXON Kit:
+
+1. Read `{{COMMON_BUNDLE}}/skills/using-axon/SKILL.md`.
+2. Read `{{COMMON_BUNDLE}}/commands/<command>.md`.
+3. Load referenced skills from `{{COMMON_BUNDLE}}/skills/`.
+4. Treat `{{COMMON_BUNDLE}}` as the stable literal AXON root. Execute the state
+   shim as `{{COMMON_BUNDLE}}/scripts/axon-state.cmd --repo . ...`; never put
+   `CLAUDE_PLUGIN_ROOT` or another shell variable in the executed command.
+5. Load the shared interaction contract. When `AskQuestion` is callable, use it for a lossless choice; when absent in the current mode, follow the shared fallback. Never hand-edit `.planning` state/events/journals.
+
+`axon-*` command/rule files are generated thin entrypoints. Runtime files live in the user-level
+common AXON bundle at `{{COMMON_BUNDLE}}`; update through the installer or refresh command.
+
+## Improve mode
+
+This host has no session-start block. When `preflight` returns `improve.enabled: true`, AXON's
+own rough edges (a retry, a gate workaround, a hand-called effect, a guessed path, a clear
+optimization) are reported once with `improve report --kind flow|suggestion --summary "<one line>"`
+— see `skills/task-state/references/improve-mode.md`. Engine crashes and lifecycle refusals that are not caller/usage errors are
+filed automatically on every host.
+
+## Sandbox & Permission (Cursor)
+
+- **`AskQuestion`** is Plan-Mode only. In Agent mode it is typically not callable; when absent,
+  the numbered text menu fallback is correct — this is not a contract violation.
+  Never promise native structured-choice when the capability is not callable.
+- Cursor supports `beforeShellExecution`. AXON installs a user-global hook
+  (`hooks/cursor-before-shell`) that auto-approves the same local-safe shells as
+  Claude's `PreToolUse` classifier. See `platforms/cursor/sandbox-behavior.md`.
+- Invocation hygiene applies: invoke the stable common-bundle shim by its literal path, avoid chaining/pipes
+  — see `skills/task-state/references/invocation-hygiene.md` § "Invocation hygiene". The concrete rules (apply to every
+  shell command, not only AXON state calls):
+
+{{COMMAND_HYGIENE_DIGEST}}
+- If Cursor exposes saved command rules, use only verb-scoped narrow reusable
+  prefixes for routine state probes such as `status`, `preflight`, or `show`.
+  Never persist a saved prefix that ends at `axon-state.cmd --repo .`. Keep
+  approvals, forced transitions, ship, cancel, and archive as one-time host
+  approvals. Never trust bare Git, Python, `gh`, or `glab`.
+- Sandbox error handling: apply the same classification from
+  `platforms/codex/sandbox-behavior.md` § "Sandbox error classification" and per-tool fallback
+  from `skills/task-state/references/sandbox-errors.md` § "Sandbox / tool-not-available error handling".

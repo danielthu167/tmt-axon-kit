@@ -1,0 +1,23 @@
+{
+  "name": "axon",
+  "version": "1.185.14-beta",
+  "description": "State-driven development workflow with interactive task management, approval gates, resumable execution, reporting, and review.",
+  "author": {
+    "name": "TMT Electronic",
+    "email": "contact@tmtelectronic.com",
+    "url": "https://tmtelectronic.com"
+  },
+  "homepage": "https://github.com/danielthu167/tmt-axon-kit",
+  "repository": "https://github.com/danielthu167/tmt-axon-kit",
+  "license": "Apache-2.0",
+  "keywords": [
+    "development",
+    "workflow",
+    "task-management",
+    "planning",
+    "code-review"
+  ],
+  "skills": "./skills/",
+  "commands": "./commands/",
+  "agents": "./agents/"
+}

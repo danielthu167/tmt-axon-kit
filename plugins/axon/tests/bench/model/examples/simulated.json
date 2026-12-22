@@ -1,0 +1,522 @@
+[
+  {
+    "schemaVersion": 1,
+    "runId": "simulated-sample-host-b-mechanical",
+    "fixtureId": "mechanical",
+    "fixtureRevision": "1",
+    "inputHash": "b7a617b81f1e1cc9c0bc0faa37a308593346b903b9011c6aee98fd85e1e06ad3",
+    "rubricRevision": "1",
+    "metadata": {
+      "host": "sample-host-b",
+      "model": "simulated-model",
+      "modelVersion": null,
+      "reasoning": null,
+      "axonRevision": "example-only",
+      "capabilities": [
+        "offline-json"
+      ]
+    },
+    "evidenceKind": "simulated",
+    "status": "success",
+    "metrics": {
+      "inputTokens": null,
+      "outputTokens": null,
+      "cachedTokens": null,
+      "reasoningTokens": null,
+      "elapsedSeconds": null,
+      "retries": null,
+      "toolCalls": null
+    },
+    "telemetryProvenance": null,
+    "estimates": {
+      "inputBytes": null,
+      "outputBytes": null,
+      "estimatedTokens": null,
+      "method": null
+    },
+    "quality": {
+      "correctness": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "acceptance": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "regressions": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "review": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "lifecycle": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      }
+    },
+    "artifacts": {},
+    "pricing": null
+  },
+  {
+    "schemaVersion": 1,
+    "runId": "simulated-sample-host-a-mechanical",
+    "fixtureId": "mechanical",
+    "fixtureRevision": "1",
+    "inputHash": "b7a617b81f1e1cc9c0bc0faa37a308593346b903b9011c6aee98fd85e1e06ad3",
+    "rubricRevision": "1",
+    "metadata": {
+      "host": "sample-host-a",
+      "model": "simulated-model",
+      "modelVersion": null,
+      "reasoning": null,
+      "axonRevision": "example-only",
+      "capabilities": [
+        "offline-json"
+      ]
+    },
+    "evidenceKind": "simulated",
+    "status": "success",
+    "metrics": {
+      "inputTokens": null,
+      "outputTokens": null,
+      "cachedTokens": null,
+      "reasoningTokens": null,
+      "elapsedSeconds": null,
+      "retries": null,
+      "toolCalls": null
+    },
+    "telemetryProvenance": null,
+    "estimates": {
+      "inputBytes": null,
+      "outputBytes": null,
+      "estimatedTokens": null,
+      "method": null
+    },
+    "quality": {
+      "correctness": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "acceptance": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "regressions": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "review": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "lifecycle": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      }
+    },
+    "artifacts": {},
+    "pricing": null
+  },
+  {
+    "schemaVersion": 1,
+    "runId": "simulated-sample-host-a-debugging",
+    "fixtureId": "debugging",
+    "fixtureRevision": "1",
+    "inputHash": "b704a37362db2c6aedbaff3e6659c00844b71439f232b9f3bf91019793772396",
+    "rubricRevision": "1",
+    "metadata": {
+      "host": "sample-host-a",
+      "model": "simulated-model",
+      "modelVersion": null,
+      "reasoning": null,
+      "axonRevision": "example-only",
+      "capabilities": [
+        "offline-json"
+      ]
+    },
+    "evidenceKind": "simulated",
+    "status": "success",
+    "metrics": {
+      "inputTokens": null,
+      "outputTokens": null,
+      "cachedTokens": null,
+      "reasoningTokens": null,
+      "elapsedSeconds": null,
+      "retries": null,
+      "toolCalls": null
+    },
+    "telemetryProvenance": null,
+    "estimates": {
+      "inputBytes": null,
+      "outputBytes": null,
+      "estimatedTokens": null,
+      "method": null
+    },
+    "quality": {
+      "correctness": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "acceptance": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "regressions": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "review": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "lifecycle": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      }
+    },
+    "artifacts": {},
+    "pricing": null
+  },
+  {
+    "schemaVersion": 1,
+    "runId": "simulated-sample-host-a-integration",
+    "fixtureId": "integration",
+    "fixtureRevision": "1",
+    "inputHash": "63797af58254e173cadf17f8484528fc36a3906be4afd260fbfca39ea8a68a64",
+    "rubricRevision": "1",
+    "metadata": {
+      "host": "sample-host-a",
+      "model": "simulated-model",
+      "modelVersion": null,
+      "reasoning": null,
+      "axonRevision": "example-only",
+      "capabilities": [
+        "offline-json"
+      ]
+    },
+    "evidenceKind": "simulated",
+    "status": "success",
+    "metrics": {
+      "inputTokens": null,
+      "outputTokens": null,
+      "cachedTokens": null,
+      "reasoningTokens": null,
+      "elapsedSeconds": null,
+      "retries": null,
+      "toolCalls": null
+    },
+    "telemetryProvenance": null,
+    "estimates": {
+      "inputBytes": null,
+      "outputBytes": null,
+      "estimatedTokens": null,
+      "method": null
+    },
+    "quality": {
+      "correctness": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "acceptance": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "regressions": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "review": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "lifecycle": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      }
+    },
+    "artifacts": {},
+    "pricing": null
+  },
+  {
+    "schemaVersion": 1,
+    "runId": "simulated-sample-host-a-risky-change",
+    "fixtureId": "risky-change",
+    "fixtureRevision": "1",
+    "inputHash": "08192108e9dc549633dc42bc5b70ad359a4d985a1888b523f9a4170ecfcf0d76",
+    "rubricRevision": "1",
+    "metadata": {
+      "host": "sample-host-a",
+      "model": "simulated-model",
+      "modelVersion": null,
+      "reasoning": null,
+      "axonRevision": "example-only",
+      "capabilities": [
+        "offline-json"
+      ]
+    },
+    "evidenceKind": "simulated",
+    "status": "success",
+    "metrics": {
+      "inputTokens": null,
+      "outputTokens": null,
+      "cachedTokens": null,
+      "reasoningTokens": null,
+      "elapsedSeconds": null,
+      "retries": null,
+      "toolCalls": null
+    },
+    "telemetryProvenance": null,
+    "estimates": {
+      "inputBytes": null,
+      "outputBytes": null,
+      "estimatedTokens": null,
+      "method": null
+    },
+    "quality": {
+      "correctness": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "acceptance": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "regressions": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "review": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "lifecycle": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      }
+    },
+    "artifacts": {},
+    "pricing": null
+  },
+  {
+    "schemaVersion": 1,
+    "runId": "simulated-sample-host-b-debugging",
+    "fixtureId": "debugging",
+    "fixtureRevision": "1",
+    "inputHash": "b704a37362db2c6aedbaff3e6659c00844b71439f232b9f3bf91019793772396",
+    "rubricRevision": "1",
+    "metadata": {
+      "host": "sample-host-b",
+      "model": "simulated-model",
+      "modelVersion": null,
+      "reasoning": null,
+      "axonRevision": "example-only",
+      "capabilities": [
+        "offline-json"
+      ]
+    },
+    "evidenceKind": "simulated",
+    "status": "success",
+    "metrics": {
+      "inputTokens": null,
+      "outputTokens": null,
+      "cachedTokens": null,
+      "reasoningTokens": null,
+      "elapsedSeconds": null,
+      "retries": null,
+      "toolCalls": null
+    },
+    "telemetryProvenance": null,
+    "estimates": {
+      "inputBytes": null,
+      "outputBytes": null,
+      "estimatedTokens": null,
+      "method": null
+    },
+    "quality": {
+      "correctness": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "acceptance": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "regressions": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "review": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "lifecycle": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      }
+    },
+    "artifacts": {},
+    "pricing": null
+  },
+  {
+    "schemaVersion": 1,
+    "runId": "simulated-sample-host-b-integration",
+    "fixtureId": "integration",
+    "fixtureRevision": "1",
+    "inputHash": "63797af58254e173cadf17f8484528fc36a3906be4afd260fbfca39ea8a68a64",
+    "rubricRevision": "1",
+    "metadata": {
+      "host": "sample-host-b",
+      "model": "simulated-model",
+      "modelVersion": null,
+      "reasoning": null,
+      "axonRevision": "example-only",
+      "capabilities": [
+        "offline-json"
+      ]
+    },
+    "evidenceKind": "simulated",
+    "status": "success",
+    "metrics": {
+      "inputTokens": null,
+      "outputTokens": null,
+      "cachedTokens": null,
+      "reasoningTokens": null,
+      "elapsedSeconds": null,
+      "retries": null,
+      "toolCalls": null
+    },
+    "telemetryProvenance": null,
+    "estimates": {
+      "inputBytes": null,
+      "outputBytes": null,
+      "estimatedTokens": null,
+      "method": null
+    },
+    "quality": {
+      "correctness": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "acceptance": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "regressions": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "review": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "lifecycle": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      }
+    },
+    "artifacts": {},
+    "pricing": null
+  },
+  {
+    "schemaVersion": 1,
+    "runId": "simulated-sample-host-b-risky-change",
+    "fixtureId": "risky-change",
+    "fixtureRevision": "1",
+    "inputHash": "08192108e9dc549633dc42bc5b70ad359a4d985a1888b523f9a4170ecfcf0d76",
+    "rubricRevision": "1",
+    "metadata": {
+      "host": "sample-host-b",
+      "model": "simulated-model",
+      "modelVersion": null,
+      "reasoning": null,
+      "axonRevision": "example-only",
+      "capabilities": [
+        "offline-json"
+      ]
+    },
+    "evidenceKind": "simulated",
+    "status": "success",
+    "metrics": {
+      "inputTokens": null,
+      "outputTokens": null,
+      "cachedTokens": null,
+      "reasoningTokens": null,
+      "elapsedSeconds": null,
+      "retries": null,
+      "toolCalls": null
+    },
+    "telemetryProvenance": null,
+    "estimates": {
+      "inputBytes": null,
+      "outputBytes": null,
+      "estimatedTokens": null,
+      "method": null
+    },
+    "quality": {
+      "correctness": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "acceptance": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "regressions": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "review": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      },
+      "lifecycle": {
+        "value": null,
+        "provenance": "unavailable",
+        "evidence": []
+      }
+    },
+    "artifacts": {},
+    "pricing": null
+  }
+]

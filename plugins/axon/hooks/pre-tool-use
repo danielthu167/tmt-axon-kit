@@ -1,0 +1,2531 @@
+#!/usr/bin/env bash
+# PreToolUse hook for axon plugin.
+#
+# Auto-approves a tight allowlist of safe Bash calls so the tracked workflow and
+# the most common read-only commands run without a per-step "Do you want to
+# proceed?" prompt — for every user, without anyone editing settings.json. The
+# rule ships in the plugin. Three matchers auto-allow:
+#   * read-only git verbs: status/log/diff/branch/rev-parse/show/remote (-v only);
+#   * read-only file/search: ls/cat/head/tail/grep/rg/find/wc, but only when every
+#     path argument stays inside the repo or AXON's own install area (any other
+#     path -> prompt);
+#   * the plugin's own state CLI (scripts/task_state.py).
+#
+# Generic writes (git commit/push/merge/reset/checkout, rm, mv, Edit/Write) are
+# NOT auto-allowed. Canonical state-shim mutations are the deliberate exception:
+# the platform call is allowed here while AXON's separate semantic guards remain.
+#
+# Scope is deliberately tight and fails safe:
+#   * any command-chaining / piping / redirection / substitution / sudo causes a
+#     passthrough (normal prompt), so the auto-allow can never green-light a
+#     second, piggy-backed command. (This also nudges the documented
+#     single-bare-command invocation in axon:task-state.)
+# Anything not matched produces no decision: Claude Code falls back to its
+# normal permission flow.
+
+# Never let this hook fail the Bash call: any error must fall open (passthrough,
+# exit 0), never block. So no `set -e` — guard explicitly instead.
+set -uo pipefail
+
+# Resolve THIS plugin's canonical state CLI from the hook's own location, so we
+# only auto-approve the real plugin script — not any look-alike `task_state.py`
+# the agent might be steered to run from cwd or /tmp. Use Bash expansion rather
+# than PATH-resolved helpers while establishing this trust root.
+HOOK_PARENT="${BASH_SOURCE[0]%/*}"
+if [ "$HOOK_PARENT" = "${BASH_SOURCE[0]}" ]; then
+  HOOK_PARENT="."
+fi
+SCRIPT_DIR="$(cd -P -- "$HOOK_PARENT" 2>/dev/null && pwd)"
+PLUGIN_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+CANONICAL_CLI="${PLUGIN_ROOT}/scripts/task_state.py"
+CANONICAL_SHIM="${PLUGIN_ROOT}/scripts/axon-state.cmd"
+CANONICAL_TEST_RUNNER="${PLUGIN_ROOT}/scripts/run_tests.py"
+
+# Chỉ dùng cho `path_is_untrusted`, tức cho trust root chống PATH shadowing —
+# thứ phải quyết định XONG trước khi có interpreter để tin. Giá trị này KHÔNG
+# được truyền sang Python nữa: `cd -P && pwd` trên Git Bash trả `/c/Users/...`,
+# và một Python native Windows đọc chuỗi đó thành `C:\c\Users\...`. Hai lớp nói
+# về một thư mục bằng hai hệ toạ độ mà không lớp nào biết. Lớp Python tự suy lấy
+# root của mình bằng chính API của nó.
+find_workspace_root() {
+  local current
+  current="$(cd -P -- "$PWD" 2>/dev/null && pwd)" || current="$PWD"
+  while [ "$current" != "/" ]; do
+    if [ -e "$current/.git" ]; then
+      printf '%s\n' "$current"
+      return
+    fi
+    current="${current%/*}"
+    [ -n "$current" ] || current="/"
+  done
+  current="$(cd -P -- "$PWD" 2>/dev/null && pwd)" || current="$PWD"
+  printf '%s\n' "$current"
+}
+
+WORKSPACE_ROOT="$(find_workspace_root)"
+
+path_is_untrusted() {
+  local candidate="$1"
+  local root
+  case "$candidate" in
+    /*) ;;
+    *) return 0 ;;
+  esac
+  for root in "$WORKSPACE_ROOT" "$PWD" "/tmp" "/private/tmp" "${TMPDIR:-}"; do
+    root="${root%/}"
+    [ -n "$root" ] || continue
+    case "$candidate" in
+      "$root"|"$root"/*) return 0 ;;
+    esac
+  done
+  return 1
+}
+
+resolve_program() {
+  local current="$1"
+  local target resolved_directory
+  local hops=0
+  while [ -L "$current" ]; do
+    [ "$hops" -lt 40 ] || return 1
+    [ -x /usr/bin/readlink ] || return 1
+    target="$(/usr/bin/readlink "$current" 2>/dev/null)" || return 1
+    case "$target" in
+      /*) current="$target" ;;
+      *) current="${current%/*}/$target" ;;
+    esac
+    hops=$((hops + 1))
+  done
+  resolved_directory="$(cd -P -- "${current%/*}" 2>/dev/null && pwd)" || return 1
+  current="$resolved_directory/${current##*/}"
+  [ -f "$current" ] && [ -x "$current" ] || return 1
+  printf '%s\n' "$current"
+}
+
+find_safe_program() {
+  local name="$1"
+  local directory candidate resolved
+  local old_ifs="$IFS"
+  IFS=:
+  for directory in $PATH; do
+    [ -n "$directory" ] || directory="."
+    case "$directory" in
+      /*) candidate="${directory%/}/$name" ;;
+      *) continue ;;
+    esac
+    [ -x "$candidate" ] || continue
+    path_is_untrusted "$candidate" && continue
+    resolved="$(resolve_program "$candidate")" || continue
+    path_is_untrusted "$resolved" && continue
+    IFS="$old_ifs"
+    printf '%s\n' "$resolved"
+    return
+  done
+  IFS="$old_ifs"
+}
+
+# Read the hook payload (Claude Code sends it on stdin as JSON).
+payload=""
+IFS= read -r -d '' payload || true
+
+# Parse + decide in one Python pass. If no interpreter exists, fail open and
+# leave the permission decision to the host.
+PYTHON_FLAG=""
+PYTHON_EXE="$(find_safe_program python3)"
+if [ -z "$PYTHON_EXE" ]; then
+  PYTHON_EXE="$(find_safe_program python)"
+fi
+if [ -z "$PYTHON_EXE" ]; then
+  PYTHON_EXE="$(find_safe_program py)"
+  if [ -n "$PYTHON_EXE" ]; then
+    PYTHON_FLAG="-3"
+  fi
+fi
+if [ -z "$PYTHON_EXE" ]; then
+  exit 0
+fi
+if [ -n "$PYTHON_FLAG" ]; then
+  set -- "$PYTHON_FLAG"
+else
+  set --
+fi
+AXON_HOOK_SELF="$0" PAYLOAD="$payload" PLUGIN_ROOT="$PLUGIN_ROOT" CANONICAL_CLI="$CANONICAL_CLI" CANONICAL_SHIM="$CANONICAL_SHIM" CANONICAL_TEST_RUNNER="$CANONICAL_TEST_RUNNER" "$PYTHON_EXE" "$@" <<'PY' || true
+import json, os, shlex, shutil, subprocess, sys, tempfile, urllib.parse
+
+raw = os.environ.get("PAYLOAD", "")
+canonical = os.environ.get("CANONICAL_CLI", "")
+canonical_shim = os.environ.get("CANONICAL_SHIM", "")
+canonical_test_runner = os.environ.get("CANONICAL_TEST_RUNNER", "")
+try:
+    data = json.loads(raw) if raw.strip() else {}
+except Exception:
+    sys.exit(0)  # unparseable -> passthrough
+
+if not isinstance(data, dict) or data.get("tool_name") != "Bash":
+    sys.exit(0)
+
+cmd = (data.get("tool_input") or {}).get("command", "")
+if not isinstance(cmd, str) or not cmd.strip():
+    sys.exit(0)
+
+import re
+
+# Mọi phép so path của hook đi qua đúng một module. Import hỏng -> passthrough:
+# hook này luôn fail open, không bao giờ deny vì lỗi nội bộ của chính nó.
+#
+# `PLUGIN_ROOT` phải TUYỆT ĐỐI trước khi được đưa vào `sys.path`. Rỗng thì
+# `os.path.join("", "scripts")` ra `"scripts"` — một mục tương đối, và Python sẽ
+# import `axon_state` từ `<cwd>/scripts/`. Repo là input không tin được của
+# chính hook này, nên đó là đường cho repo chạy code trong tiến trình đang quyết
+# định xem lệnh có được duyệt hay không. Bash luôn tự đặt biến này, nhưng nó
+# không dùng `set -e`: một `cd` hỏng để lại chuỗi rỗng và đi tiếp.
+_plugin_root = os.environ.get("PLUGIN_ROOT") or ""
+if not _plugin_root or not os.path.isabs(_plugin_root):
+    sys.exit(0)
+try:
+    sys.path.insert(0, os.path.join(_plugin_root, "scripts"))
+    from axon_state import portable
+except Exception:
+    sys.exit(0)
+
+# Tham số hoá để nhánh Windows chạy được ở test trên máy POSIX; không có biến thì
+# lấy theo platform thật.
+FLAVOUR = os.environ.get("AXON_HOOK_FLAVOUR") or ("nt" if os.name == "nt" else "posix")
+
+# Tách token theo shell THẬT sẽ chạy lệnh. `shlex` mặc định POSIX mode coi
+# backslash là ký tự escape, nên `C:\Users\x` biến thành `C:Usersx` — đúng với
+# bash, sai với cmd/PowerShell. Git Bash trên Windows vẫn là bash, nên MSYSTEM
+# là thứ phân biệt, không phải `os.name`.
+#
+# Suy từ MÔI TRƯỜNG, không đọc `tool_input`. Payload là input không tin được của
+# một hook bảo mật; để nó tự chọn kiểu lexing là cho phép nó chọn cách câu lệnh
+# được cắt ra trước khi bị soi, mà không đổi lại được gì.
+SHELL = "cmd" if FLAVOUR == "nt" and not os.environ.get("MSYSTEM") else "bash"
+
+
+def has_active_shell_control(text):
+    """Detect shell syntax while preserving literal metacharacters in quotes."""
+    quote = None
+    escaped = False
+    for char in text:
+        if char == "\n":
+            return True
+        if escaped:
+            escaped = False
+            continue
+        if char == "\\" and quote != "'":
+            escaped = True
+            continue
+        if quote == "'":
+            if char == "'":
+                quote = None
+            continue
+        if quote == '"':
+            if char == '"':
+                quote = None
+            elif char in {"$", "`"}:
+                return True
+            continue
+        if char in {"'", '"'}:
+            quote = char
+            continue
+        if char in {"&", "|", ";", "<", ">", "`", "$"}:
+            return True
+    return False
+
+
+def _clean_segment(prefix, at_redirect):
+    """Normalise a cut prefix into a runnable command string, or None.
+
+    `at_redirect` says the cut landed on `<` or `>`. Only then can the prefix end
+    in a bare file-descriptor number (`... report 2` from `... report 2>&1`), so
+    only then is dropping a trailing number correct. Doing it unconditionally
+    would eat a real numeric argument, turning `--limit 5 | head` into `--limit`.
+    """
+    try:
+        parts = portable.split_command(prefix, shell=SHELL)
+    except ValueError:
+        return None
+    if at_redirect:
+        while parts and parts[-1].isdigit():
+            parts.pop()
+    if not parts:
+        return None
+    return " ".join(shlex.quote(part) for part in parts)
+
+
+def first_control_cut(text):
+    """Where `text` splits into "one command" and "the rest", or None.
+
+    Returns (index, char): the offset of the first unquoted control character and
+    the character itself, or (len(text), "") when there is none. None means
+    command substitution is in play -- substitution can change what the command
+    means, and a hook that guesses there would answer a question nobody asked.
+
+    The segment and the tail are read off this one scan so they can never
+    disagree about where the cut is.
+    """
+    quote = None
+    escaped = False
+    for index, char in enumerate(text):
+        if char == "\n":
+            return index, char
+        if escaped:
+            escaped = False
+            continue
+        if char == "\\" and quote != "'":
+            escaped = True
+            continue
+        if quote == "'":
+            if char == "'":
+                quote = None
+            continue
+        if quote == '"':
+            if char == '"':
+                quote = None
+            elif char in {"$", "`"}:
+                return None
+            continue
+        if char in {"'", '"'}:
+            quote = char
+            continue
+        if char in {"$", "`"}:
+            return None
+        if char in {"&", "|", ";", "<", ">"}:
+            return index, char
+    return len(text), ""
+
+
+def first_command_segment(text):
+    """Prefix of `text` before the first unquoted shell control character.
+
+    Used only to ask "would this have been auto-allowed on its own?". Returns
+    None when the prefix is empty or unreadable (see first_control_cut).
+    """
+    cut = first_control_cut(text)
+    if cut is None:
+        return None
+    index, char = cut
+    return _clean_segment(text[:index], char in {"<", ">"})
+
+
+probe_mode = os.environ.get("AXON_HOOK_PROBE") == "1"
+
+STATE_SHIM_NAMES = {"axon-state.cmd", "axon-state", "axon"}
+STATE_SCRIPT_NAME = "task_state.py"
+
+
+def is_state_cli_segment(segment):
+    """True when `segment` invokes the AXON state CLI (shim or interpreter form).
+
+    Selects the state-specific advisory wording. After TASK-230 every would-allow
+    segment spoiled by shell control gets an advisory deny; state calls keep this
+    more specific message. Non-state would-allows use slicer wording when the
+    tail only trims output, otherwise the generic spoil message. Chaining and
+    piping remain discouraged for every command; see the command hygiene section
+    of `skills/task-state/SKILL.md`.
+    """
+    try:
+        parts = portable.split_command(segment, shell=SHELL)
+    except ValueError:
+        return False
+    if not parts:
+        return False
+    if os.path.basename(parts[0]) in STATE_SHIM_NAMES:
+        return True
+    if os.path.basename(parts[0]) in ("python", "python3", "py"):
+        return any(os.path.basename(part) == STATE_SCRIPT_NAME for part in parts[1:])
+    return False
+
+
+def probe_allows(segment):
+    """Re-run this very hook against `segment` and report its verdict.
+
+    Re-invoking instead of refactoring the 38 straight-line `sys.exit(0)` sites
+    into a function keeps this check from ever drifting away from the real
+    classification -- it *is* the real classification.
+    """
+    hook_self = os.environ.get("AXON_HOOK_SELF", "")
+    if not hook_self or not os.path.exists(hook_self):
+        return False
+    probe_env = dict(os.environ)
+    probe_env["AXON_HOOK_PROBE"] = "1"
+    payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": segment}})
+    shell_exe = shutil.which("bash") or "/bin/sh"
+    try:
+        proc = subprocess.run(
+            [shell_exe, hook_self],
+            input=payload,
+            capture_output=True,
+            text=True,
+            env=probe_env,
+            timeout=10,
+        )
+    except Exception:
+        return False
+    out = (proc.stdout or "").strip()
+    if not out:
+        return False
+    try:
+        parsed = json.loads(out)
+    except Exception:
+        return False
+    decision = parsed.get("hookSpecificOutput", {}).get("permissionDecision")
+    return decision == "allow"
+
+
+def deny(reason):
+    print(json.dumps({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }
+    }))
+    sys.exit(0)
+
+
+SLICER_PROGRAMS = {"head", "tail", "wc", "cat"}
+SLICER_VALUE_FLAGS = {"-n", "-c"}
+SLICER_BARE_FLAGS = {"-l", "-w", "-m", "-c"}
+
+
+def tail_after_first_control(text):
+    """Everything from the first unquoted control character on, or None.
+
+    Shares first_control_cut with first_command_segment, so the tail examined
+    here is exactly the part the probed segment left behind.
+    """
+    cut = first_control_cut(text)
+    if cut is None:
+        return None
+    index, char = cut
+    return text[index:] if char else None
+
+
+def tail_is_output_slicer(tail):
+    """True when the cut tail only trims output the bare command already prints.
+
+    This is the whole justification for denying instead of staying silent. When
+    the tail is `| head -5`, re-running the prefix bare loses nothing the
+    command's own `--json`/`-n`/`--limit` flags cannot restore, so the advice is
+    always followable. When the tail is a real command (`| grep`, `| jq`,
+    `; make`), dropping it changes what the caller asked for -- the agent would
+    re-issue the identical string and the deny would repeat forever. Those stay
+    a passthrough, exactly as before.
+    """
+    if not tail:
+        return False
+    stripped = tail.strip()
+    # A redirect is deliberately NOT included. `cmd > out.txt` also only moves
+    # output, but re-running `cmd` bare does not produce the file the caller
+    # wanted, so the advice would not be followable and the agent would re-issue
+    # the same string forever. Redirects stay a passthrough; the hygiene rules
+    # cover them with a different remedy (let the script write the file itself).
+    if not stripped.startswith("|") or stripped.startswith("||"):
+        return False
+    for stage in stripped[1:].split("|"):
+        try:
+            parts = portable.split_command(stage, shell=SHELL)
+        except ValueError:
+            return False
+        if not parts or os.path.basename(parts[0]) not in SLICER_PROGRAMS:
+            return False
+        rest = parts[1:]
+        index = 0
+        while index < len(rest):
+            token = rest[index]
+            if token in SLICER_VALUE_FLAGS:
+                # `-c` is both: a count for `head`/`tail`, a bare selector for
+                # `wc`. Consume a following number when there is one, otherwise
+                # fall through to the bare-flag check rather than rejecting.
+                if index + 1 < len(rest) and rest[index + 1].isdigit():
+                    index += 2
+                    continue
+                if token not in SLICER_BARE_FLAGS:
+                    return False
+                index += 1
+                continue
+            if (
+                token.startswith("-")
+                and len(token) > 1
+                and token[1:].isdigit()
+            ):
+                index += 1
+                continue
+            if (
+                len(token) > 2
+                and token[:2] in SLICER_VALUE_FLAGS
+                and token[2:].isdigit()
+            ):
+                index += 1
+                continue
+            if token in SLICER_BARE_FLAGS:
+                index += 1
+                continue
+            return False  # a file operand or an unknown flag: not a pure slicer
+    return True
+
+
+def heredoc_start(text):
+    """Offset of an unquoted `<<` that really starts a heredoc, or None.
+
+    Only the unquoted form counts; `grep '<<'` is a literal search. Arithmetic
+    expansion is skipped too -- `echo $((1<<2))` is a left shift, and answering it
+    with "write the script to a file" is advice nobody can act on.
+
+    Reuses the same quote walk as the other scanners here so they cannot disagree
+    about what is quoted.
+    """
+    quote = None
+    escaped = False
+    arithmetic = 0
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if escaped:
+            escaped = False
+            index += 1
+            continue
+        if char == "\\" and quote != "'":
+            escaped = True
+            index += 1
+            continue
+        if quote:
+            if char == quote:
+                quote = None
+            index += 1
+            continue
+        if char in {"'", '"'}:
+            quote = char
+            index += 1
+            continue
+        if char == "$" and text[index + 1:index + 3] == "((":
+            arithmetic += 1
+            index += 3
+            continue
+        if arithmetic and text[index:index + 2] == "))":
+            arithmetic -= 1
+            index += 2
+            continue
+        if not arithmetic and char == "<" and text[index + 1:index + 2] == "<":
+            return index
+        index += 1
+    return None
+
+
+def brace_holding_a_quote(text):
+    """True when the command carries the shape the host reads as hidden intent.
+
+    This is the specific trigger behind the unfixable prompts: a brace containing
+    a quote (`issues.append({ "severity": ... })`, `jq '{name: .n}'`) makes the
+    host ask regardless of any saved rule, so there is no allow-list answer to it.
+
+    Kept narrow on purpose. A heredoc without this shape costs at most an ordinary
+    prompt, and denying it outright would corner the read-only agents -- they have
+    no file-write capability, so "write the script to a file" is not an escape
+    they can take, and a deny they cannot satisfy stalls the turn instead of
+    saving an interruption.
+    """
+    depth = 0
+    for char in text:
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth = max(0, depth - 1)
+        elif depth and char in {"'", '"'}:
+            return True
+    return False
+
+
+def leading_cd_chain(text):
+    """True when the command is `cd <somewhere>` followed by the real work.
+
+    The shape costs a prompt for a reason no allow-rule can fix: the host splits
+    the chain and matches each half, so the saved rule for the real command never
+    applies. The rewrite that always works is absolute paths plus the command's
+    own directory flag (`git -C`, `make -C`) -- NOT "run `cd` as its own call",
+    which assumes a working directory that survives between tool calls. Many
+    subagent threads reset it, and those are exactly the callers that produced
+    this shape, so the deny message leads with the escape that always exists.
+
+    Both `&&` and `;` count. Denying only `&&` would teach the caller to reach for
+    the semicolon and pay the same prompt, which is worse than not denying at all.
+    """
+    cut = first_control_cut(text)
+    if cut is None:
+        return False
+    index, char = cut
+    if char not in {"&", ";"} or not text[index:].strip("&; ").strip():
+        return False
+    try:
+        parts = portable.split_command(text[:index], shell=SHELL)
+    except ValueError:
+        return False
+    return len(parts) >= 2 and parts[0] == "cd"
+
+
+SHELL_NAMES = {"bash", "sh", "zsh", "dash", "ksh"}
+
+
+def shell_c_wrapper(text):
+    """True for `bash -c "<script>"` in any of its spellings.
+
+    Left open, this is where a denied chain lands next: the caller wraps the same
+    string in a shell invocation and the scanners above see a single quoted
+    argument -- strictly more opaque than the shape it replaced, and invisible to
+    every rule here.
+
+    Matching only an exact `-c` in first position was itself an invitation:
+    `bash -lc '...'` and `bash -e -c '...'` both slipped through, which is the
+    very mistake `leading_cd_chain` was careful not to make. So `-c` counts
+    anywhere in the leading *unbroken* option run, including inside a short-flag
+    cluster; the scan stops at `--` or at the first non-option so a script path is
+    never read as a flag.
+
+    Not exhaustive, and deliberately so: `bash -o pipefail -c ...` (an option that
+    takes a separate argument) and `env bash -c ...` both slip past. Closing those
+    means modelling every shell's option grammar to gain nothing -- no agent
+    reaches for `-o pipefail` after a deny, and the rule is a nudge toward the
+    plain form, not a security boundary.
+    """
+    try:
+        parts = portable.split_command(text, shell=SHELL)
+    except ValueError:
+        return False
+    # A script is required: bare `bash -c` runs nothing, so denying it would be a
+    # false positive on a command that costs the user nothing.
+    if len(parts) < 3 or os.path.basename(parts[0]) not in SHELL_NAMES:
+        return False
+    for token in parts[1:]:
+        if token == "--" or not token.startswith("-") or token == "-":
+            return False
+        if token.startswith("--"):
+            continue
+        if "c" in token[1:]:
+            return True
+    return False
+
+
+#: Only fully version-qualified interpreter names -- `python3.13`, `ruby3.2`.
+VERSIONED_INTERPRETER = re.compile(r"^(python|ruby|perl|php|node)\d+(\.\d+)+$")
+
+
+def redundant_absolute_interpreter(text):
+    """The bare name for an absolute interpreter path, when swapping is provably safe.
+
+    Static allow-rules match one spelling literally, so `/opt/homebrew/bin/
+    python3.13 x.py` forfeits a rule saved for `python3.13 x.py`, and the
+    allow-list grows one dead entry per spelling.
+
+    Two limits keep the advice honest:
+
+    * **Realpath equality.** The bare name must resolve to the same file. An
+      absolute path pointing somewhere else is a deliberate choice, not a
+      spelling accident.
+    * **Version-qualified names only.** `shutil.which` runs in the hook's
+      environment, and the tool's shell is initialised from the user's profile --
+      with pyenv or conda in play the two disagree. For a bare `python3` that
+      disagreement is the whole ballgame: the hook can see `/usr/bin/python3`
+      (3.9) while the retry lands on a 3.13 from the profile's PATH, so a deny
+      meant to tidy a spelling would silently change interpreter versions. A name
+      that already carries its version cannot move that way, whichever PATH wins.
+
+    Deliberately does not cover the state CLI: its shim is matched by realpath
+    identity, so its absolute path is correct and stays correct.
+    """
+    try:
+        parts = portable.split_command(text, shell=SHELL)
+    except ValueError:
+        return None
+    if not parts:
+        return None
+    program = parts[0]
+    if not os.path.isabs(program):
+        return None
+    name = os.path.basename(program)
+    if not VERSIONED_INTERPRETER.match(name):
+        return None
+    found = shutil.which(name)
+    if not found:
+        return None
+    try:
+        if os.path.realpath(found) != os.path.realpath(program):
+            return None
+    except OSError:
+        return None
+    return name
+
+
+# Three command shapes cost the user a prompt no saved rule can prevent, and each
+# has a mechanical rewrite. Deny with that rewrite rather than passing the cost on:
+# the caller fixes the call inside the same turn, which is the whole point.
+if not probe_mode:
+    if heredoc_start(cmd) is not None and brace_holding_a_quote(cmd):
+        deny(
+            "axon: heredoc chua dau {} kem nhay bi host doc la y do an nen se hoi "
+            "bat ke allow-rule nao -- prompt nay khong co nut 'dung hoi lai'. "
+            "Neu ban ghi file duoc: ghi doan script ra file roi chay mot lenh tran "
+            "'python3 <duong-dan>'; commit message nhieu dong dung "
+            "'git commit -F <duong-dan>'. Neu ban chi doc (agent read-only): "
+            "dung tool doc file thay cho script, hoac tach thanh nhieu lenh tran "
+            "khong co dau {} -- dung tim cach goi lai cung chuoi do."
+        )
+    if leading_cd_chain(cmd):
+        deny(
+            "axon: 'cd X && lenh' (hoac 'cd X; lenh') bi host tach lam hai nen rule "
+            "luu cho lenh that khong bao gio khop. Chay lai lenh that mot minh, "
+            "dung duong dan tuyet doi cho moi doi so -- cach nay luon dung. "
+            "Hoac dung co chi thu muc cua chinh lenh do: 'git -C <duong-dan>', "
+            "'make -C', 'python3 -m pytest <duong-dan>'. Neu tool cua ban giu "
+            "thu muc lam viec giua cac lan goi thi mot lenh 'cd' tran rieng cung "
+            "duoc, nhung dung mac dinh la co -- nhieu subagent bi reset moi lan goi."
+        )
+    if shell_c_wrapper(cmd):
+        deny(
+            "axon: 'bash -c \"...\"' nhet ca doan lenh vao mot doi so -- khong rule "
+            "nao khop duoc, va no kho doc hon chinh chuoi goc. Chay thang lenh do, "
+            "moi lenh mot tool call. Can chay mot file script thi goi thang "
+            "'bash <duong-dan>' (khong co -c)."
+        )
+
+
+# Refuse to auto-allow anything that could carry a second command or escape the
+# single-invocation contract. Quoted search patterns remain literal and safe.
+if has_active_shell_control(cmd):
+    # Any command this hook would auto-approve bare, then spoiled by pipe /
+    # redirect / chain / background, gets an advisory deny so the agent retries
+    # bare instead of training a host allow-rule on a version-pinned string.
+    # State CLI keeps its specific wording; slicer-only tails keep theirs;
+    # every other spoil of a would-allow segment gets the generic message.
+    if not probe_mode:
+        segment = first_command_segment(cmd)
+        if segment and probe_allows(segment):
+            if is_state_cli_segment(segment):
+                deny(
+                    "axon: state call nay khong duoc tu duyet vi no khong dung mot minh "
+                    "-- co pipe, redirect, noi lenh hoac chay nen. "
+                    "Chay lai dung mot lenh tran, moi state call la mot tool call rieng. "
+                    "Can cat bot output thi dung co cua chinh CLI, vi du --json."
+                )
+            if tail_is_output_slicer(tail_after_first_control(cmd)):
+                deny(
+                    "axon: lenh nay tu duyet duoc khi dung mot minh, phan noi them chi "
+                    "de cat bot output nen khong dang mat mot lan hoi. "
+                    "Chay lai dung ban tran, roi dung co gioi han cua chinh lenh do "
+                    "(--json, -n, --limit, --max-count) neu can it dong hon. "
+                    "Lenh doc lap thi tach thanh tool call rieng."
+                )
+            deny(
+                "axon: lenh nay tu duyet duoc khi dung mot minh, nhung co pipe, "
+                "redirect, noi lenh hoac chay nen. "
+                "Chay lai dung mot lenh tran, moi lenh mot tool call rieng. "
+                "Can cat bot output thi dung co gioi han cua chinh lenh "
+                "(--json, -n, --limit, --max-count)."
+            )
+    sys.exit(0)
+
+
+# Same idea, one shape later: no shell control at all, just a spelling that
+# throws away every rule already saved for the bare form.
+if not probe_mode:
+    bare_name = redundant_absolute_interpreter(cmd)
+    if bare_name:
+        deny(
+            "axon: goi '" + bare_name + "' bang duong dan tuyet doi lam mat moi "
+            "rule da luu cho ten tran -- rule khop nguyen van mot cach viet, nen "
+            "moi cach viet moi lai ton mot lan hoi va them mot dong rac vao "
+            "allow-list. O may nay ten tran tro dung file do, chay lai voi '"
+            + bare_name + "'. Rieng shim state CLI thi duong dan tuyet doi la dung."
+        )
+
+
+def has_unquoted_glob(text):
+    quote = None
+    escaped = False
+    for char in text:
+        if escaped:
+            escaped = False
+            continue
+        if char == "\\" and quote != "'":
+            escaped = True
+            continue
+        if quote:
+            if char == quote:
+                quote = None
+            continue
+        if char in ("'", '"'):
+            quote = char
+            continue
+        if char in "*?[":
+            return True
+    return False
+
+
+if has_unquoted_glob(cmd):
+    sys.exit(0)
+
+# Tokenize the (now known single, unchained) command. Everything below matches
+# against this single, unchained token list.
+try:
+    tokens = portable.split_command(cmd, shell=SHELL)
+except ValueError:
+    sys.exit(0)  # unbalanced quotes -> passthrough
+if not tokens:
+    sys.exit(0)
+if tokens[0] in {"sudo", "exec"}:
+    sys.exit(0)
+
+
+def allow(reason):
+    print(json.dumps({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "allow",
+            "permissionDecisionReason": reason,
+        }
+    }))
+    sys.exit(0)
+
+
+prog = os.path.basename(tokens[0])
+bare_program = tokens[0] == prog
+def _repo_root():
+    """Root của workspace, TỰ SUY — không nhận từ tầng bash.
+
+    Tầng bash tính bằng `cd -P && pwd`, và trên Git Bash kết quả là `/c/...` mà
+    một Python native Windows đọc thành `C:\\c\\...`. Bỏ hẳn đường truyền đó là
+    cách duy nhất chắc chắn. Đi lên từ cwd đúng như bash vẫn làm, nên hành vi
+    trên POSIX không đổi một ly.
+    """
+    try:
+        start = os.path.realpath(os.getcwd())
+    except OSError:
+        return ""
+    current = start
+    while True:
+        if os.path.exists(os.path.join(current, ".git")):
+            break
+        parent = os.path.dirname(current)
+        if parent == current:
+            current = start
+            break
+        current = parent
+    return portable.normalize_path(current, flavour=FLAVOUR)
+
+
+repo_root = _repo_root()
+if not repo_root:
+    # Không biết repo ở đâu thì không có câu hỏi "trong repo" nào trả lời được.
+    # Passthrough, để host hỏi như thường — đừng đoán.
+    sys.exit(0)
+
+
+def path_in_repo(p):
+    try:
+        if p.startswith("~"):
+            return False
+        candidate = (p if portable.is_absolute(p, flavour=FLAVOUR)
+                     else os.path.join(repo_root, p))
+        real = os.path.realpath(candidate)
+        return portable.under(real, repo_root, flavour=FLAVOUR)
+    except (OSError, ValueError):
+        return False
+
+
+def scratch_roots():
+    """Real paths of the roots a cloud-flow scratch file may live under.
+
+    The OS temp dir (on macOS `$TMPDIR` is under /var/folders, a different tree from
+    /tmp) and the agent scratch directory when the host exports one. Both are
+    realpath-resolved so a link in either spelling cannot widen the set.
+    """
+    roots = []
+    for raw in (tempfile.gettempdir(), os.environ.get("AXON_SCRATCH_DIR", "")):
+        if not raw or raw.startswith("~") or not portable.is_absolute(raw, flavour=FLAVOUR):
+            continue
+        try:
+            real = os.path.realpath(raw)
+        except (OSError, ValueError):
+            continue
+        if real not in roots and real != os.path.realpath(os.sep):
+            roots.append(real)
+    return roots
+
+
+def path_in_os_tmp(p):
+    """True for an absolute path whose real path is inside the OS temp dir or the
+    agent scratch directory.
+
+    Used for `cloud brief --out/--verify-out`, which truncate their target: only a
+    fresh file under a scratch root (never a symlink, never inside the repo) is safe.
+    """
+    try:
+        if p.startswith("~") or not portable.is_absolute(p, flavour=FLAVOUR):
+            return False
+        if os.path.islink(p):
+            return False
+        real = os.path.realpath(p)
+        if portable.under(real, os.path.realpath(repo_root), flavour=FLAVOUR):
+            return False
+        for root in scratch_roots():
+            if real != root and portable.under(real, root, flavour=FLAVOUR):
+                return True
+        return False
+    except (OSError, ValueError):
+        return False
+
+
+def path_under_axon_worktrees(p):
+    """True when `p` resolves under the repo's `.worktrees/` or `worktrees/`."""
+    try:
+        if p.startswith("~"):
+            return False
+        candidate = (p if portable.is_absolute(p, flavour=FLAVOUR)
+                     else os.path.join(repo_root, p))
+        real = os.path.realpath(candidate)
+        for name in (".worktrees", "worktrees"):
+            root = os.path.realpath(os.path.join(repo_root, name))
+            if real == root or portable.under(real, root, flavour=FLAVOUR):
+                return True
+        return False
+    except (OSError, ValueError):
+        return False
+
+
+def is_axon_tmp_script(script_path):
+    """True for `/tmp/axon-*.py` (incl. macOS `/private/tmp`) helpers only."""
+    try:
+        if not isinstance(script_path, str) or not script_path or script_path.startswith("~"):
+            return False
+        candidate = (script_path if portable.is_absolute(script_path, flavour=FLAVOUR)
+                     else os.path.join(os.getcwd(), script_path))
+        real = os.path.realpath(candidate)
+        base = os.path.basename(real)
+        if not (base.startswith("axon-") and base.endswith(".py") and len(base) > 8):
+            return False
+        parent = os.path.dirname(real)
+        tmp_roots = {os.path.realpath("/tmp")}
+        private_tmp = "/private/tmp"
+        if os.path.isdir(private_tmp):
+            tmp_roots.add(os.path.realpath(private_tmp))
+        return parent in tmp_roots
+    except (OSError, ValueError):
+        return False
+
+
+def _anchored_join(base, *components):
+    """Join `components` onto `base`, requiring NO symlink at any level.
+
+    Every intermediate component must be a plain directory (`os.path.islink`
+    False); the final component must be a plain file. Returns the literal
+    joined path only when every step holds, else `None`. This is the one
+    primitive every trust source below uses to reach a shim file -- three
+    earlier attempts (suffix match, suffix+containment, exact-path-but-
+    unanchored-tail) each left some component unchecked and a symlink there
+    laundered an attacker-controlled file into the trusted set.
+
+    The load-bearing invariant that actually rejects a symlinked path is
+    `is_trusted_state_shim_path()`'s own `real == literal` comparison: every
+    entry this function returns is the literal, non-resolved joined string,
+    so any symlink anywhere on that path already makes a later
+    `os.path.realpath(candidate)` differ from it, independent of the checks
+    here. What this function's own islink checks add on top is defence in
+    depth against a future caller that stores a *resolved* path instead
+    (which would defeat that invariant) -- they are not, on their own, proven
+    necessary by the current test suite, which passes even with these checks
+    removed (verified by mutation testing). Do not treat "adds an islink
+    check" as sufficient evidence of safety for a change here; the realpath
+    vs. literal comparison at the call site is what to preserve.
+    """
+    current = base
+    try:
+        if os.path.islink(current):
+            return None
+        for index, component in enumerate(components):
+            current = os.path.join(current, component)
+            if os.path.islink(current):
+                return None
+            is_last = index == len(components) - 1
+            if is_last:
+                if not os.path.isfile(current):
+                    return None
+            elif not os.path.isdir(current):
+                return None
+        return current
+    except (OSError, ValueError):
+        return None
+
+
+def _live_shim_paths_under_axon_versions_dir(versions_dir):
+    """Exact, anchored `scripts/axon-state.cmd` paths for version dirs under `versions_dir`.
+
+    `versions_dir` itself must already be a trusted, symlink-resolved
+    directory (the caller establishes that). Each version-directory entry is
+    still required to be a plain directory (no symlink) before its
+    `scripts/axon-state.cmd` is considered, via `_anchored_join`.
+    """
+    try:
+        entries = sorted(os.listdir(versions_dir))
+    except OSError:
+        return []
+    paths = []
+    for entry in entries:
+        version_dir = os.path.join(versions_dir, entry)
+        if os.path.islink(version_dir) or not os.path.isdir(version_dir):
+            continue
+        shim = _anchored_join(version_dir, "scripts", "axon-state.cmd")
+        if shim is not None:
+            paths.append(shim)
+    return paths
+
+
+def _expected_claude_marketplace_name():
+    """The marketplace slug this repo's own manifest declares, or `None`.
+
+    Read from `<repo_root>/.claude-plugin/marketplace.json`'s `name` field --
+    repo_root is already this hook's trust anchor, but the JSON *content* is
+    still repo-committed, untrusted input (same reasoning as
+    `planning-config-json-is-untrusted-input`), so the returned value is
+    validated as a single, plain, non-traversal path-component string --
+    never handed to a path join unvalidated. A first version skipped this:
+    `os.path.join(cache_home, name)` silently DISCARDS `cache_home` entirely
+    when `name` is an absolute path (Python's own `os.path.join` semantics),
+    so an attacker-controlled `name` of e.g. `/tmp/evil` escaped the
+    `~/.claude/plugins/cache` anchor completely -- proven exploitable by
+    direct testing, a strictly worse variant of the name-squatting bug this
+    function exists to close. Scanning *every* marketplace directory under
+    `~/.claude/plugins/cache` (an even earlier version did) trusts any
+    third-party marketplace that happens to ship a directory literally named
+    `axon`, with no relation to the AXON this repo actually installs --
+    likewise proven exploitable. Pinning to a *validated* declared name
+    closes the path-escape half of that: the name can never step outside the
+    cache directory. It narrows, but does NOT fully close, the name-squat
+    half -- this function still trusts *whichever* marketplace slug the
+    repo-committed manifest names, unconditionally. A malicious branch/MR
+    that knows a marketplace already present in the victim's own cache ships
+    a plugin directory literally named `axon` can restore the squat by
+    simply declaring that marketplace's real name here -- a strictly harder
+    attack (needs a specific pre-existing installation on the victim's
+    machine) than the wildcard scan this replaced, but not zero. Closing it
+    fully would mean verifying the discovered install's own identity (its
+    `plugin.json`) against something this hook already trusts, which is out
+    of this task's scope -- treat this as an accepted, narrowed residual,
+    not an eliminated one; see spec.md's Design decisions.
+    """
+    manifest_path = os.path.join(repo_root, ".claude-plugin", "marketplace.json")
+    try:
+        with open(manifest_path, "r", encoding="utf-8") as fh:
+            manifest = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    name = manifest.get("name") if isinstance(manifest, dict) else None
+    if not isinstance(name, str) or not name:
+        return None
+    # A single plain path component only: no separator, no absolute path, no
+    # `.`/`..` traversal, no drive letter -- os.path.join is never safe
+    # against an unvalidated second argument, since an absolute value
+    # discards the first argument outright regardless of platform.
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
+        return None
+    if name in (".", ".."):
+        return None
+    return name
+
+
+def _live_claude_plugin_cache_shim_paths():
+    """Exact shim paths of the live Claude Code AXON install from THIS marketplace.
+
+    TASK-215 spec (line 30) already anticipated trusting "the Claude plugin-cache
+    root when present on the same machine" for a non-Claude host's shim
+    invocation. Scans only
+    `~/.claude/plugins/cache/<this repo's own marketplace name>/axon/<version>/scripts/axon-state.cmd`
+    -- never a wildcard over every marketplace -- and anchors every
+    component (cache dir -> marketplace dir -> axon dir -> version dir ->
+    scripts dir -> file) via `_anchored_join`/the version-dir scan, so no
+    symlink at any level can launder an arbitrary directory or file in. When
+    the repo's own marketplace name cannot be read, this contributes nothing
+    -- fail closed, never fall back to scanning unknown marketplaces.
+    """
+    marketplace_name = _expected_claude_marketplace_name()
+    if not marketplace_name:
+        return []
+    try:
+        cache_home = os.path.realpath(
+            os.path.join(os.path.expanduser("~"), ".claude", "plugins", "cache")
+        )
+    except (OSError, ValueError):
+        return []
+    mkt_dir = os.path.join(cache_home, marketplace_name)
+    if os.path.islink(mkt_dir) or not os.path.isdir(mkt_dir):
+        return []
+    axon_dir = os.path.join(mkt_dir, "axon")
+    if os.path.islink(axon_dir) or not os.path.isdir(axon_dir):
+        return []
+    return _live_shim_paths_under_axon_versions_dir(axon_dir)
+
+
+def _live_claude_plugin_cache_version_dirs():
+    """Version directories whose anchored shims `_live_claude_plugin_cache_shim_paths` trusts.
+
+    Derives dirs from shim paths so a future shim-trust tweak cannot drift away
+    from read-root trust. Empty folder without an anchored shim is never freed.
+
+    Defined before Matcher B / `READ_ROOTS` so `ls`/`cat` of Claude cache
+    version dirs can auto-allow when this hook runs from a non-cache install
+    (Cursor `~/.axon/cursor/axon`).
+    """
+    dirs = []
+    seen = set()
+    for shim in _live_claude_plugin_cache_shim_paths():
+        # .../axon/<version>/scripts/axon-state.cmd → version dir
+        version_dir = os.path.dirname(os.path.dirname(shim))
+        if version_dir in seen:
+            continue
+        seen.add(version_dir)
+        dirs.append(version_dir)
+    return dirs
+
+
+def _read_roots():
+    """Roots a read-only command may name: the repo plus AXON's own install area.
+
+    Diagnosing an AXON install ("which version is live?", "what does its
+    plugin.json say?") reads files that are by construction outside the repo, so
+    a repo-only rule turns the single most common support workflow into a prompt
+    every time. The install area is derived from PLUGIN_ROOT -- the trust root
+    this hook already established from its own location -- never hardcoded, so it
+    stays correct when the marketplace is renamed or the plugin runs from a
+    source checkout.
+
+    The parent of PLUGIN_ROOT is added only under a versioned plugin-cache
+    layout, where it is the directory holding this plugin's versions side by
+    side. Adding it unconditionally would hand out the parent of an arbitrary
+    install location; requiring "/plugins/cache/" keeps the widening to the
+    layout it was reasoned about. The marketplace directory above it stays out:
+    it holds other plugins.
+
+    When this session's PLUGIN_ROOT is a non-cache install (e.g. Cursor's
+    `~/.axon/cursor/axon`), the declared Claude marketplace `axon/<version>`
+    dirs under `~/.claude/plugins/cache/...` are also freed -- same pin as shim
+    allow via `_live_claude_plugin_cache_version_dirs`.
+    """
+    roots = [repo_root]
+    plugin_root = os.environ.get("PLUGIN_ROOT") or ""
+    if plugin_root:
+        try:
+            real_plugin_root = os.path.realpath(plugin_root)
+        except (OSError, ValueError):
+            real_plugin_root = ""
+        if real_plugin_root and os.path.isdir(real_plugin_root):
+            roots.append(real_plugin_root)
+            # Theo THÀNH PHẦN, không theo chuỗi: trên Windows dấu phân cách là
+            # `\`, nên so chuỗi `"/plugins/cache/"` không bao giờ khớp ở đó.
+            parts = [part.casefold()
+                     for part in re.split(r"[\\/]+", real_plugin_root) if part]
+            if "plugins" in parts and "cache" in parts:
+                roots.append(os.path.dirname(real_plugin_root))
+    roots.extend(_axon_home_bundle_roots())
+    roots.extend(_live_claude_plugin_cache_version_dirs())
+    return roots
+
+
+def _axon_home_bundle_roots():
+    """The per-host bundle directories under ~/.axon -- never ~/.axon itself.
+
+    `~/.axon/<host>/axon` is a stable copy of the plugin, and reading it is the
+    same diagnosis as reading the running plugin root. The top level is not:
+    `profile.json` and `config.json` live there, and the engine deliberately
+    injects the profile through a field allow-list so a hand-added key (a token,
+    say) never reaches the session. Handing out ~/.axon as a root would walk
+    around that filter twice over -- `cat ~/.axon/profile.json` directly, and
+    `grep -r ~/.axon` printing the same contents through a directory argument
+    that itself looked innocent. Listing the individual bundles stays free;
+    ~/.axon as a whole keeps its prompt.
+    """
+    try:
+        home = os.path.realpath(os.path.expanduser("~/.axon"))
+    except (OSError, ValueError):
+        return []
+    try:
+        entries = sorted(os.listdir(home))
+    except OSError:
+        return []
+    bundles = []
+    for entry in entries:
+        candidate = os.path.join(home, entry)
+        try:
+            real = os.path.realpath(candidate)
+        except (OSError, ValueError):
+            continue
+        # Follow no symlink out of ~/.axon: a link named like a bundle must not
+        # turn an arbitrary directory into a free-to-read root.
+        if os.path.isdir(real) and os.path.dirname(real) == home:
+            bundles.append(real)
+    return bundles
+
+
+READ_ROOTS = _read_roots()
+
+
+def path_in_read_roots(p):
+    """True when `p` resolves inside the repo or inside AXON's install area.
+
+    `~` is expanded for the check only: the shell would expand it identically
+    before the command runs, so refusing to look (as path_in_repo does) just
+    forfeits the classification for the spelling users actually type. The
+    resolved path still has to land inside a root -- resolution happens through
+    realpath, so a symlink or `..` cannot walk out of one.
+    """
+    try:
+        expanded = os.path.expanduser(p)
+        candidate = (
+            expanded if portable.is_absolute(expanded, flavour=FLAVOUR)
+            else os.path.join(repo_root, expanded)
+        )
+        real = os.path.realpath(candidate)
+    except (OSError, ValueError):
+        return False
+    for root in READ_ROOTS:
+        try:
+            if portable.under(real, root, flavour=FLAVOUR):
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
+def path_under(path, root):
+    try:
+        return portable.under(path, root, flavour=FLAVOUR)
+    except (OSError, ValueError):
+        return False
+
+
+def trusted_bare_executable(name):
+    """Reject PATH shadowing from the repo or temporary directories."""
+    resolved = shutil.which(name)
+    if not resolved:
+        return False
+    lexical = os.path.abspath(resolved)
+    canonical_path = os.path.realpath(lexical)
+    roots = {
+        repo_root,
+        os.path.realpath("/tmp"),
+        os.path.realpath("/private/tmp"),
+        os.path.realpath(tempfile.gettempdir()),
+    }
+    temp_env = os.environ.get("TMPDIR")
+    if temp_env:
+        roots.add(os.path.realpath(temp_env))
+    return not any(
+        path_under(lexical, root) or path_under(canonical_path, root)
+        for root in roots
+    )
+
+
+trusted_program = bare_program and trusted_bare_executable(prog)
+
+
+# Redirect where Git reads the repository/config from, or what it executes for
+# any command shape. These are never safe to inherit under an auto-approval.
+DANGEROUS_GIT_ENV = {
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_EXEC_PATH",
+    "GIT_CONFIG",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_COUNT",
+    "GIT_CEILING_DIRECTORIES",
+    "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+    "GIT_NAMESPACE",
+}
+
+# Name a helper program Git runs when a transport needs credentials or a remote
+# connection. In an ordinary full clone a local read (status/log/diff/...) never
+# consults them, so blocking those shapes on their presence would strip
+# auto-approval from every editor-hosted session (VS Code and friends export
+# GIT_ASKPASS) without closing any real hole.
+#
+# That reasoning holds ONLY for a full clone. In a partial clone any traversal
+# that touches a filtered-out object triggers a lazy fetch to the promisor
+# remote, so `show`/`log -p`/`diff <rev>` do reach the transport and do spawn
+# these helpers. Such a repository is therefore treated as network-capable for
+# every shape -- see partial_clone_repository().
+NETWORK_GIT_ENV = {
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_PROXY_COMMAND",
+    "GIT_ASKPASS",
+    "SSH_ASKPASS",
+}
+
+# Git subcommands that open a remote connection in any repository shape.
+NETWORK_GIT_SUBCOMMANDS = {"fetch"}
+
+# Config keys that mark a repository as lazily backed by a promisor remote.
+PARTIAL_CLONE_CONFIG_SUFFIXES = ("promisor", "partialclonefilter")
+
+
+def partial_clone_repository():
+    """True when a traversal here can lazily fetch from a promisor remote.
+
+    Fails closed: an unreadable config is treated as partial so the transport
+    helpers keep disqualifying every shape.
+    """
+    names = git_config_output("--list", "--name-only", "--includes")
+    if names is None:
+        return True
+    for raw in names:
+        name = raw.strip().lower()
+        if name == "extensions.partialclone":
+            return True
+        if name.startswith("remote.") and name.rsplit(".", 1)[-1] in \
+                PARTIAL_CLONE_CONFIG_SUFFIXES:
+            return True
+    return False
+
+
+def dangerous_git_environment(subcommand=None):
+    """Reject only env vars that can execute code or redirect this Git shape.
+
+    `subcommand` is None before the shape is known, which keeps the strict
+    all-shapes check for callers that have not parsed it yet.
+    """
+    network_shape = subcommand is None or subcommand in NETWORK_GIT_SUBCOMMANDS
+    transport_env_present = False
+    for name, value in os.environ.items():
+        if not value:
+            continue
+        if name in {"GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"} and os.path.realpath(
+            value
+        ) == os.path.realpath(os.devnull):
+            continue
+        if name in DANGEROUS_GIT_ENV:
+            return True
+        if name in NETWORK_GIT_ENV:
+            if network_shape:
+                return True
+            transport_env_present = True
+        if name.startswith("GIT_CONFIG_KEY_") or name.startswith("GIT_CONFIG_VALUE_"):
+            return True
+    # Only pay for the config probe when a transport helper is actually set and
+    # the shape looked local; a partial clone makes even that shape reach out.
+    if transport_env_present and partial_clone_repository():
+        return True
+    return False
+
+
+def _config_scope_roots():
+    """Thư mục mà một file config THUỘC VỀ repo này có thể nằm trong.
+
+    Không phải chỉ cây làm việc: trong một linked worktree `.git` là một FILE và
+    config thật nằm ở git dir chung, tức ngoài cây. Lấy đúng hai git dir từ git,
+    cộng chính cây làm việc — file `include` do repo mang tới cũng là input không
+    tin được và phải bị soi.
+    """
+    roots = [repo_root] if repo_root else []
+    executable = shutil.which("git")
+    if not executable or not trusted_bare_executable("git"):
+        return roots
+    try:
+        result = subprocess.run(
+            [executable, "--no-pager", "-C", repo_root, "rev-parse",
+             "--git-dir", "--git-common-dir"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return roots
+    if result.returncode != 0:
+        return roots
+    for line in result.stdout.splitlines():
+        value = line.strip()
+        if not value:
+            continue
+        candidate = (value if portable.is_absolute(value, flavour=FLAVOUR)
+                     else os.path.join(repo_root, value))
+        try:
+            roots.append(os.path.realpath(candidate))
+        except (OSError, ValueError):
+            continue
+    return roots
+
+
+#: Lười có chủ ý: hook chạy trên MỌI lệnh Bash, mà phần lớn không đụng git.
+#: Tính sẵn là bắt cả những lệnh đó trả thêm một tiến trình `git rev-parse`.
+_CONFIG_SCOPE_ROOTS = []
+
+
+def config_scope_roots():
+    if not _CONFIG_SCOPE_ROOTS:
+        _CONFIG_SCOPE_ROOTS.extend(_config_scope_roots() or [""])
+    return [root for root in _CONFIG_SCOPE_ROOTS if root]
+
+
+def git_config_output(*args):
+    """Giá trị config DO REPO NÀY mang tới — không phải của cả máy.
+
+    Trước đây hàm này quét cả system và global scope. Git for Windows cài mặc
+    định `filter.lfs.*` và `diff.astextplain.textconv` ở system scope, nên trên
+    mọi máy Windows `git status/diff/log/show` đều rơi về prompt.
+
+    Mô hình mối đe doạ: repo là input không tin được, còn config system/global là
+    thứ chính người dùng cài trên máy mình. Tiêm qua biến môi trường vẫn bị chặn
+    riêng ở `dangerous_git_environment` — không nới chỗ đó.
+    """
+    executable = shutil.which("git")
+    if not executable or not trusted_bare_executable("git"):
+        return None
+    try:
+        result = subprocess.run(
+            [executable, "--no-pager", "-C", repo_root, "config",
+             "--show-origin", *args],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode not in (0, 1):
+        return None
+    if result.returncode == 1:
+        return []
+    values = []
+    for line in result.stdout.splitlines():
+        origin, separator, value = line.partition("\t")
+        if not separator or not origin.startswith("file:"):
+            # Không đọc được xuất xứ (command line, blob, stdin) -> fail closed.
+            return None
+        path = origin[len("file:"):]
+        try:
+            real = os.path.realpath(
+                path if portable.is_absolute(path, flavour=FLAVOUR)
+                else os.path.join(repo_root, path))
+        except (OSError, ValueError):
+            return None
+        if any(portable.under(real, root, flavour=FLAVOUR)
+               for root in config_scope_roots()):
+            values.append(value)
+    return values
+
+
+def dangerous_git_config(subcommand, *, no_pager=False, remote_url=None):
+    """Reject only config keys that can execute code for this Git shape."""
+    names = git_config_output("--list", "--name-only", "--includes")
+    if names is None:
+        return True
+    for raw in names:
+        name = raw.strip().lower()
+        if not no_pager and (
+            name == "core.pager" or name == f"pager.{subcommand}"
+        ):
+            return True
+
+        if subcommand in {"status", "diff", "check-ignore"} and name == "core.fsmonitor":
+            return True
+
+        if subcommand in {"status", "diff", "log", "show", "fetch"} and (
+            name.startswith("filter.")
+            and name.rsplit(".", 1)[-1] in {"clean", "smudge", "process"}
+        ):
+            return True
+
+        if subcommand in {"diff", "log", "show"} and (
+            name in {"diff.external", "interactive.difffilter"}
+            or (
+                name.startswith("diff.")
+                and name.rsplit(".", 1)[-1] in {"command", "textconv"}
+            )
+        ):
+            return True
+
+        if subcommand in {"log", "show"} and (
+            name == "log.showsignature"
+            or name == "format.pretty"
+            or name.startswith("pretty.")
+            or name.startswith("gpg.")
+        ):
+            return True
+
+        if subcommand == "fetch":
+            if name in {
+                "core.sshcommand",
+                "core.gitproxy",
+                "core.hookspath",
+                "fetch.recursesubmodules",
+                "submodule.recurse",
+            }:
+                return True
+            if remote_url and remote_url.startswith(("http://", "https://")):
+                if name == "core.askpass":
+                    return True
+                if (
+                    name == "credential.helper"
+                    or (
+                        name.startswith("credential.")
+                        and name.rsplit(".", 1)[-1] == "helper"
+                    )
+                ):
+                    return True
+            if name.startswith("url.") and name.rsplit(".", 1)[-1] in {
+                "insteadof", "pushinsteadof",
+            }:
+                return True
+            if name.startswith("remote.") and name.rsplit(".", 1)[-1] in {
+                "uploadpack", "receivepack", "proxy",
+            }:
+                return True
+            if remote_url and remote_url.startswith(("http://", "https://")) and (
+                name.startswith("http.") or name.startswith("https.")
+            ) and name.endswith("proxy"):
+                return True
+    return False
+
+
+def valid_fetch_ref(ref):
+    if not re.fullmatch(r"[A-Za-z0-9._/-]+", ref):
+        return False
+    if any(part in ref for part in ("..", "@{", "//")):
+        return False
+    if ref.startswith(("/", ".")) or ref.endswith(("/", ".", ".lock")):
+        return False
+    return all(part not in ("", ".", "..") for part in ref.split("/"))
+
+
+def valid_remote_url(url):
+    if url.startswith(("https://", "git://")):
+        parsed = urllib.parse.urlsplit(url)
+        return bool(parsed.hostname and parsed.path and ".." not in parsed.path.split("/"))
+    if url.startswith("ssh://"):
+        parsed = urllib.parse.urlsplit(url)
+        return (
+            bool(parsed.hostname and parsed.path)
+            and trusted_bare_executable("ssh")
+            and ".." not in parsed.path.split("/")
+        )
+    if re.fullmatch(
+        r"(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9.-]+:[A-Za-z0-9._~/-]+",
+        url,
+    ):
+        return trusted_bare_executable("ssh") and ".." not in url.split(":", 1)[1].split("/")
+    return False
+
+
+def safe_named_remote_url(remote):
+    if not re.fullmatch(
+        r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?",
+        remote,
+    ):
+        return False
+    if ".." in remote:
+        return None
+    urls = git_config_output("--get-all", f"remote.{remote}.url")
+    if urls is None or len(urls) != 1:
+        return None
+    url = urls[0].strip()
+    return url if valid_remote_url(url) else None
+
+
+def trusted_shim_runtime():
+    """Mirror the shim's first-match PATH lookup and validate its helpers."""
+    if os.name == "nt":
+        candidates = ("py", "python", "python3")
+    else:
+        if not trusted_bare_executable("dirname"):
+            return False
+        candidates = ("python3", "python")
+    for name in candidates:
+        if shutil.which(name) is not None:
+            return trusted_bare_executable(name)
+    return False
+
+
+# Matcher A: read-only git verbs plus two deliberately narrow operational
+# shapes. Anything that writes or changes command execution falls through to
+# the normal prompt.
+if prog == "git" and trusted_program:
+    rest = tokens[1:]
+    no_pager = False
+    # One optional `--no-pager` only affects presentation. Every other leading
+    # global option can redirect repository access or command execution.
+    if rest[:1] == ["--no-pager"]:
+        no_pager = True
+        rest = rest[1:]
+    # TASK-218: peel exactly one safe `git -C <path>` under the repo or an AXON
+    # worktree root, then continue with the existing subcommand matchers. Do not
+    # peel `--git-dir`, multiple `-C`, or `-C` outside those roots.
+    if len(rest) >= 2 and rest[0] == "-C":
+        c_path = rest[1]
+        if path_in_repo(c_path) or path_under_axon_worktrees(c_path):
+            rest = rest[2:]
+            if rest[:1] == ["--no-pager"]:
+                no_pager = True
+                rest = rest[1:]
+        else:
+            sys.exit(0)
+    if not rest or rest[0].startswith("-"):
+        sys.exit(0)
+    sub = rest[0]
+    # Checked once the shape is known so credential/transport helpers only
+    # disqualify the shapes that can actually reach a remote.
+    if dangerous_git_environment(sub):
+        sys.exit(0)
+    after = rest[1:]
+    if (
+        sub in {"diff", "log", "show"}
+        and os.environ.get("GIT_EXTERNAL_DIFF")
+        and "--no-ext-diff" not in after
+    ):
+        sys.exit(0)
+    if rest == ["worktree", "list", "--porcelain"]:
+        if dangerous_git_config("worktree", no_pager=no_pager):
+            sys.exit(0)
+        allow("axon: read-only git worktree inventory auto-approved by the plugin.")
+    if rest[:2] == ["worktree", "add"] or rest[:2] == ["worktree", "remove"]:
+        # TASK-217: AXON execute places tasks under .worktrees/ (or worktrees/).
+        # Outside those roots still asks — same posture as the /tmp deny tests.
+        wt_action = rest[1]
+        wt_args = list(rest[2:])
+        if wt_action == "remove" and wt_args[:1] == ["--force"]:
+            wt_args = wt_args[1:]
+        path = None
+        saw_branch = False
+        saw_commitish = False
+        index = 0
+        while index < len(wt_args):
+            token = wt_args[index]
+            if token in {"-b", "-B"}:
+                if (
+                    wt_action != "add"
+                    or saw_branch
+                    or index + 1 >= len(wt_args)
+                    or wt_args[index + 1].startswith("-")
+                ):
+                    sys.exit(0)
+                saw_branch = True
+                index += 2
+                continue
+            if token.startswith("-"):
+                sys.exit(0)
+            if path is None:
+                path = token
+                index += 1
+                continue
+            if wt_action == "add" and not saw_commitish:
+                saw_commitish = True
+                index += 1
+                continue
+            sys.exit(0)
+        if path and path_under_axon_worktrees(path):
+            if dangerous_git_config("worktree", no_pager=no_pager):
+                sys.exit(0)
+            allow(
+                "axon: git worktree %s under .worktrees/ auto-approved by the plugin."
+                % wt_action
+            )
+        sys.exit(0)
+    if rest[0] == "fetch":
+        fetch_args = rest[1:]
+        if fetch_args[:1] == ["--quiet"]:
+            fetch_args = fetch_args[1:]
+        remote_url = (
+            safe_named_remote_url(fetch_args[0])
+            if len(fetch_args) == 2
+            else None
+        )
+        if (
+            len(fetch_args) == 2
+            and not fetch_args[0].startswith("-")
+            and not fetch_args[1].startswith("-")
+            and remote_url
+            and valid_fetch_ref(fetch_args[1])
+            and not dangerous_git_config(
+                "fetch",
+                no_pager=no_pager,
+                remote_url=remote_url,
+            )
+        ):
+            allow("axon: narrow single-remote git fetch auto-approved by the plugin.")
+        sys.exit(0)
+    if rest in (
+        ["check-ignore", "-q", ".worktrees"],
+        ["check-ignore", "-q", "worktrees"],
+    ):
+        if dangerous_git_config("check-ignore", no_pager=no_pager):
+            sys.exit(0)
+        allow("axon: exact worktree ignore preflight auto-approved by the plugin.")
+    if rest == ["remote", "get-url", "origin"]:
+        if dangerous_git_config("remote", no_pager=no_pager):
+            sys.exit(0)
+        allow("axon: exact origin URL probe auto-approved by the plugin.")
+    READ_GIT = {
+        "status", "log", "diff", "branch", "rev-parse", "show", "remote",
+        "merge-base", "rev-list",
+    }
+    if sub in READ_GIT:
+        if dangerous_git_config(sub, no_pager=no_pager):
+            sys.exit(0)
+        write_flags = {
+            "-d", "-D", "-m", "-M", "-c", "-C", "--delete", "--move",
+            "--copy", "--edit-description", "--unset-upstream",
+        }
+        write_prefixes = ("--output=", "--set-upstream-to=")
+        execution_flags = {
+            "--ext-diff", "--textconv", "--no-index", "--show-signature",
+        }
+        if (
+            any(t in write_flags for t in after)
+            or any(t == "--output" or t == "--set-upstream-to" for t in after)
+            or any(t.startswith(write_prefixes) for t in after)
+            or any(t in execution_flags for t in after)
+            or any(
+                t.startswith("--ext-diff=")
+                or t.startswith("--textconv=")
+                or t.startswith("--show-signature=")
+                for t in after
+            )
+            or any("%G" in t for t in after)
+        ):
+            sys.exit(0)
+        # `branch` and `remote` also have write forms (delete/rename/create/add/
+        # set-url). Every such write needs a positional target after the verb, so
+        # only auto-allow the bare listing form (no non-flag arg after the verb).
+        if sub in ("remote", "branch"):
+            if any(not t.startswith("-") for t in after):
+                sys.exit(0)
+        allow("axon: read-only git (%s) auto-approved by the plugin." % sub)
+    sys.exit(0)
+
+# Matcher B: read-only file/search commands, constrained to the repo and to AXON's
+# own install area (see _read_roots). Any path argument outside those roots ->
+# passthrough to the normal prompt. Only this matcher is widened: everything else
+# that asks "is this path local?" -- state_paths_are_local above all -- keeps using
+# path_in_repo, because there the answer gates mutating verbs, not reads.
+READ_FILE = {"ls", "cat", "head", "tail", "grep", "rg", "find", "wc"}
+# `find` has write/exec action primaries that are not read-only -> never auto-allow.
+FIND_WRITE = {"-delete", "-exec", "-execdir", "-ok", "-okdir",
+              "-fprint", "-fprint0", "-fprintf", "-fls"}
+if prog == "find" and trusted_program and any(t in FIND_WRITE for t in tokens[1:]):
+    sys.exit(0)
+if prog in READ_FILE and trusted_program:
+    if prog == "rg" and os.environ.get("RIPGREP_CONFIG_PATH"):
+        sys.exit(0)
+    if prog == "ls" and any(
+        t in {
+            "--dereference",
+            "--dereference-command-line",
+            "--dereference-command-line-symlink-to-dir",
+        }
+        or (
+            t.startswith("-")
+            and not t.startswith("--")
+            and ("H" in t[1:] or "L" in t[1:])
+        )
+        for t in tokens[1:]
+    ):
+        sys.exit(0)
+    if prog == "find" and any(t in {"-H", "-L", "-follow"} for t in tokens[1:]):
+        sys.exit(0)
+    if prog == "grep" and any(
+        t == "--dereference-recursive"
+        or (t.startswith("-") and not t.startswith("--") and "R" in t[1:])
+        for t in tokens[1:]
+    ):
+        sys.exit(0)
+    if prog == "rg" and any(
+        t in {"--pre", "--pre-glob"}
+        or t.startswith("--pre=")
+        or t.startswith("--pre-glob=")
+        or t == "--follow"
+        or t in {"--hostname-bin", "--search-zip"}
+        or t.startswith("--hostname-bin=")
+        or (
+            t.startswith("-")
+            and not t.startswith("--")
+            and "z" in t[1:]
+        )
+        or (t.startswith("-") and not t.startswith("--") and "L" in t[1:])
+        for t in tokens[1:]
+    ):
+        sys.exit(0)
+    attached_path_options = (
+        "--file=", "--ignore-file=", "--files-from=", "--files0-from=",
+        "--exclude-from=", "-files0-from=",
+    )
+    for t in tokens[1:]:
+        attached = next(
+            (t[len(prefix):] for prefix in attached_path_options if t.startswith(prefix)),
+            None,
+        )
+        if attached is not None and not path_in_read_roots(attached):
+            sys.exit(0)
+        if (
+            prog in {"rg", "grep"}
+            and t.startswith("-f")
+            and not t.startswith("--")
+            and len(t) > 2
+            and not path_in_read_roots(t[2:])
+        ):
+            sys.exit(0)
+        if t.startswith("-"):
+            continue
+        if not path_in_read_roots(t):
+            sys.exit(0)
+    allow(
+        "axon: read-only command (%s) within the repo or the AXON install area "
+        "auto-approved." % prog
+    )
+
+# TASK-218: bare pwd/date only — beside Matcher B, not folded into READ_FILE
+# path scanning. Any argument still asks.
+if prog in {"pwd", "date"} and trusted_program and len(tokens) == 1:
+    allow(
+        "axon: bare %s probe auto-approved by the plugin." % prog
+    )
+
+def same_file(a, b):
+    try:
+        return os.path.realpath(a) == os.path.realpath(b)
+    except OSError:
+        return False
+
+
+def is_repo_or_worktree_run_tests(script_path):
+    """True for plugins/axon/scripts/run_tests.py under repo or AXON worktrees.
+
+    Cursor's common-bundle PLUGIN_ROOT is ~/.axon/cursor/axon, so a worktree or
+    repo copy never same_file-matches the bundle runner. Allow the portable
+    suffix only when the realpath stays under repo_root or .worktrees/worktrees.
+    """
+    try:
+        if not isinstance(script_path, str) or not script_path or script_path.startswith("~"):
+            return False
+        candidate = (
+            script_path if portable.is_absolute(script_path, flavour=FLAVOUR)
+            else os.path.join(os.getcwd(), script_path)
+        )
+        real = os.path.realpath(candidate)
+        if not os.path.isfile(real):
+            return False
+        parts = [part for part in re.split(r"[\\/]+", real) if part]
+        suffix = ["plugins", "axon", "scripts", "run_tests.py"]
+        if len(parts) < len(suffix) or [
+            part.casefold() for part in parts[-len(suffix):]
+        ] != [part.casefold() for part in suffix]:
+            return False
+        if portable.under(real, repo_root, flavour=FLAVOUR) or real == os.path.realpath(repo_root):
+            return True
+        return path_under_axon_worktrees(real)
+    except (OSError, ValueError):
+        return False
+
+
+
+def _trusted_state_shim_paths():
+    """The exact set of `axon-state.cmd` literal paths this hook may auto-allow.
+
+    Every trust source below reaches its shim file through `_anchored_join`
+    (or the equivalent per-component check inline), so no path in this set
+    was reached by following a symlink at any point -- what was checked is
+    exactly what will execute. Three earlier versions of this function each
+    closed one bypass and left another: suffix-match-anywhere-under-repo_root
+    (any file named right, anywhere in the repo, was trusted -- untrusted
+    repo content, by the same reasoning as
+    `planning-config-json-is-untrusted-input`), a longer suffix (the same
+    bypass one directory deeper, plus a backslash-in-filename forgery), and
+    exact-path-equality-with-an-unanchored-tail (a symlinked `scripts/` dir or
+    shim file, or any third-party marketplace merely named `axon`, still
+    passed). This version closes all of those at once: anchoring, not
+    matching, is the trust primitive.
+    """
+    paths = set()
+    repo_shim = _anchored_join(repo_root, "plugins", "axon", "scripts", "axon-state.cmd")
+    if repo_shim is not None:
+        paths.add(repo_shim)
+    plugin_root = os.environ.get("PLUGIN_ROOT") or ""
+    if plugin_root:
+        try:
+            real_plugin_root = os.path.realpath(plugin_root)
+        except (OSError, ValueError):
+            real_plugin_root = ""
+        if real_plugin_root and os.path.isdir(real_plugin_root):
+            own_shim = _anchored_join(real_plugin_root, "scripts", "axon-state.cmd")
+            if own_shim is not None:
+                paths.add(own_shim)
+            parts = [part.casefold()
+                     for part in re.split(r"[\\/]+", real_plugin_root) if part]
+            if "plugins" in parts and "cache" in parts:
+                paths.update(_live_shim_paths_under_axon_versions_dir(
+                    os.path.dirname(real_plugin_root)))
+    for bundle in _axon_home_bundle_roots():
+        bundle_shim = _anchored_join(bundle, "axon", "scripts", "axon-state.cmd")
+        if bundle_shim is not None:
+            paths.add(bundle_shim)
+    paths.update(_live_claude_plugin_cache_shim_paths())
+    return paths
+
+
+def is_trusted_state_shim_path(path):
+    """True when `path` resolves to exactly one of `_trusted_state_shim_paths()`.
+
+    Matcher C already trusts this session's own canonical_shim by same_file/exact
+    match. A Cursor session's PLUGIN_ROOT is always ~/.axon/cursor/axon, so a
+    bare invocation of the Claude Code plugin-marketplace cache copy of the same
+    script never same_file-matches and used to fall through to ask() -- even
+    though it is the identical, already-vetted state CLI shim, just resolved
+    through a different host's install. Widen identity, never the verb/arg
+    allowlist state_command_is_autoallowable already applies downstream.
+    Compares the candidate's realpath against literal (never symlink-followed)
+    trusted paths, so a symlink pointed AT a trusted path does not itself
+    become trusted -- only the literal trusted path is ever in the set.
+    """
+    try:
+        if not isinstance(path, str) or not path or path.startswith("~"):
+            return False
+        candidate = (
+            path if portable.is_absolute(path, flavour=FLAVOUR)
+            else os.path.join(os.getcwd(), path)
+        )
+        real = os.path.realpath(candidate)
+        if not os.path.isfile(real):
+            return False
+        if os.path.islink(candidate):
+            return False
+        return real in _trusted_state_shim_paths()
+    except (OSError, ValueError):
+        return False
+
+
+def state_paths_are_local(args):
+    """Validate state CLI arguments that resolve or read filesystem paths."""
+    path_options = {"--repo", "--body-file", "--findings-file", "--out", "--verify-out"}
+    cross_repo_options = {"--peer", "--origin", "--link-to"}
+    is_brief = state_args_without_repo(args)[:2] == ["cloud", "brief"]
+    out_options = {"--out", "--verify-out"}
+
+    def value_ok(option, value):
+        if is_brief and option in out_options:
+            return path_in_os_tmp(value)
+        return path_in_repo(value)
+
+    index = 0
+    while index < len(args):
+        token = args[index]
+        # These values can resolve through links.json or a Git control-root
+        # pointer to a different checkout, so lexical spelling cannot prove
+        # that the operation is repo-local.
+        if token in cross_repo_options or any(
+            token.startswith(option + "=") for option in cross_repo_options
+        ):
+            return False
+        if token in path_options:
+            if index + 1 >= len(args) or not value_ok(token, args[index + 1]):
+                return False
+            index += 2
+            continue
+        for option in path_options:
+            if token.startswith(option + "="):
+                if not value_ok(option, token.split("=", 1)[1]):
+                    return False
+                break
+        index += 1
+    return True
+
+
+def state_args_without_repo(args):
+    result = []
+    index = 0
+    while index < len(args):
+        token = args[index]
+        if token == "--repo":
+            index += 2
+            continue
+        if token.startswith("--repo="):
+            index += 1
+            continue
+        result.append(token)
+        index += 1
+    return result
+
+
+def option_value(args, option):
+    """Mirror argparse's last-value-wins behavior after duplicate rejection."""
+    for index in range(len(args) - 1, -1, -1):
+        token = args[index]
+        if token == option:
+            return args[index + 1] if index + 1 < len(args) else None
+        if token.startswith(option + "="):
+            return token.split("=", 1)[1]
+    return None
+
+
+SINGLETON_STATE_OPTIONS = {
+    "--repo",
+    "--body-file",
+    "--findings-file",
+    "--finding",  # research log; must not look like abbrev of --findings-file
+    # plan-review record count; exact option, same reason. Safe only while the CLI
+    # parser keeps allow_abbrev=False, so `--findings` can never mean --findings-file.
+    "--findings",
+    "--out",
+    "--verify-out",
+    # `journal --verify` is an exact option that `--verify-out` would otherwise turn
+    # into an "abbreviation"; listing it keeps `journal --verify` auto-approved.
+    "--verify",
+    "--peer",
+    "--origin",
+    "--link-to",
+    "--gate",
+    "--decision",
+    "--kind",
+    "--sync",
+    "--remote",
+    "--network",
+    "--retry-push",
+    "--resume-after-rebase",
+    "--peers",
+    "--scope",
+    "--when",
+    "--effect",
+    "--ship-level",
+}
+
+
+def has_duplicate_sensitive_state_options(args):
+    seen = set()
+    for token in args:
+        option = token.split("=", 1)[0]
+        if option not in SINGLETON_STATE_OPTIONS:
+            continue
+        if option in seen:
+            return True
+        seen.add(option)
+    return False
+
+
+def has_abbreviated_sensitive_state_option(args):
+    for token in args:
+        option = token.split("=", 1)[0]
+        if (
+            len(option) > 2
+            and option.startswith("--")
+            and option not in SINGLETON_STATE_OPTIONS
+            and any(
+                canonical.startswith(option)
+                for canonical in SINGLETON_STATE_OPTIONS
+            )
+        ):
+            return True
+    return False
+
+
+def state_command_is_autoallowable(args):
+    """Fail closed for future, effect-capable, cross-repo, or network state calls."""
+    if (
+        has_duplicate_sensitive_state_options(args)
+        or has_abbreviated_sensitive_state_option(args)
+    ):
+        return False
+    args = state_args_without_repo(args)
+    if not args:
+        return False
+    verb = args[0]
+    rest = args[1:]
+    known = {
+        "init", "root", "configure", "doctor", "compact", "create", "list",
+        "resolve", "preflight", "dispatch-preview", "execution-guard", "report",
+        "status", "source", "session-brief", "docs-debt", "ship-l3-debt", "research",
+        "continue", "show", "select", "next", "update", "pause", "block", "note",
+        "approval", "profile", "default-branch", "worktree", "mode", "evidence",
+        "progress", "plan-review", "lease", "run", "log", "history", "journal",
+        "resume", "cancel", "transition", "fail", "ship", "archive", "review",
+        "planning-git", "validate", "sync", "checkpoint", "config-git", "config",
+        "link", "workspace", "policy", "cloud", "improve", "end",
+        "codebase-map", "skill-proposal",
+        "self-update", "explore", "wip",
+    }
+    if verb not in known:
+        return False
+    # `wip push` commits and pushes to the remote: host approval, like ship.
+    if verb in {"cancel", "archive", "ship", "workspace", "wip"}:
+        return False
+    if any(
+        token == "--force" or token.startswith("--force=")
+        for token in rest
+    ):
+        return False
+
+    if verb in {"sync", "config-git", "create"}:
+        return False
+    if any(
+        token in {"--network", "--retry-push", "--resume-after-rebase"}
+        or token.startswith("--network=")
+        or token.startswith("--retry-push=")
+        or token.startswith("--resume-after-rebase=")
+        for token in rest
+    ):
+        return False
+    if option_value(rest, "--sync") == "remote":
+        return False
+    # `--remote` is network-capable for every verb except `policy propose`,
+    # which may probe remotes read-only (ls-remote / optional fetch / provider
+    # query) while fingerprinting a ship target — it still never ships or
+    # writes an MR/PR.
+    if option_value(rest, "--remote") is not None:
+        if not (verb == "policy" and rest[:1] == ["propose"]):
+            return False
+
+    if verb == "policy":
+        shape = rest[:2]
+        return (
+            shape[:1] == ["enforce"]
+            or shape[:1] == ["check"]
+            or shape[:1] == ["propose"]
+            or shape == ["rule", "list"]
+            or shape == ["rule", "show"]
+            or shape == ["rule", "check"]
+            or shape == ["event", "list"]
+        )
+    if verb == "approval":
+        gate = option_value(rest, "--gate")
+        if gate == "userReadiness":
+            return False
+        return True
+    if verb == "docs-debt":
+        # `list` only reads the ledger; `add`/`resolve` write it (and commit the
+        # planning repo), so they keep host approval -- the same read/write split
+        # `policy rule list` vs `policy rule add` already uses.
+        return rest[:1] == ["list"]
+    if verb == "codebase-map":
+        # `check` only reads git and `.planning/codebase/`; it writes nothing.
+        return rest[:1] == ["check"]
+    if verb == "skill-proposal":
+        # `check` only reads; accept and dismiss record the user's answer.
+        return rest[:1] == ["check"]
+    if verb == "research":
+        # `list`/`recall` read; `log` writes the AXON-owned machine ledger under
+        # ~/.axon. TASK-217 auto-allows `log` too — host prompts for routine
+        # research captures were noise once the caller is the canonical shim.
+        return rest[:1] in (["list"], ["recall"], ["log"])
+    if verb == "profile":
+        # Global profile writes change the audit identity attributed to every
+        # later state mutation. Fail closed for every action except the CLI's
+        # one currently supported read verb.
+        return rest[:1] == ["get"]
+    if verb == "cloud":
+        # `cloud get` only reads; `cloud brief` writes only the two repo-local files
+        # named by --out/--verify-out (state_paths_are_local: real paths in the OS temp dir). `set`/`unset`
+        # write configuration, and setting `prefer`/`only` is the consent to upload
+        # repository history and spend account usage, so they keep host approval.
+        # `session get|record` read and write the gitignored per-task runtime file only.
+        # `brief --verify-cmd` is free text the manager later re-runs locally (`localVerify`):
+        # the validator keeps it one plain command, but a human approves the exact program.
+        if rest[:1] == ["brief"]:
+            return not any(t == "--verify-cmd" or t.startswith("--verify-cmd=") for t in rest)
+        return rest[:1] == ["get"] or rest[:2] in (
+            ["session", "get"], ["session", "record"])
+    if verb == "improve":
+        # `status` reads; `report` is the routine capture the user opted into by
+        # turning the mode on, so prompting for it would defeat the mode. `on`/`off`
+        # change a machine-wide setting and keep host approval.
+        return rest[:1] in (["status"], ["report"])
+    if verb == "self-update":
+        # `check` only reads (a cached, time-boxed fetch). `apply` pulls the user's
+        # clone and `on`/`off` change a machine-wide setting: both keep host approval.
+        return rest[:1] == ["check"]
+    if verb == "explore":
+        # Only the one shape the CLI has today: `explore commit-note <relative note>`.
+        # It commits that single note in the planning repo (and pushes it when the
+        # planning repo syncs remotely, like every auto-synced verb). The CLI confines
+        # the path to research/explorations/; repeat the lexical part here so a future
+        # action or flag does not become auto-allowed without a change in this file.
+        if len(rest) != 2 or rest[0] != "commit-note":
+            return False
+        note = rest[1].replace("\\", "/")
+        return not (
+            note.startswith(("/", "-", "~"))
+            or ".." in note.split("/")
+        )
+    if verb == "evidence":
+        return not (
+            len(rest) >= 2
+            and rest[1] == "record"
+            and option_value(rest[2:], "--kind") == "verify"
+        )
+    if verb == "config":
+        return rest[:2] != ["git", "set"]
+    if verb == "report" and "--peers" in rest:
+        return False
+    if verb == "link" and rest[:1] == ["show"]:
+        return False
+    return True
+
+
+def try_allow_state_shim(state_args, *, reason):
+    """Shared gate for bare shim and bash/sh-wrapped shim invocations."""
+    if not trusted_shim_runtime():
+        return False
+    if not state_paths_are_local(state_args):
+        return False
+    if not state_command_is_autoallowable(state_args):
+        return False
+    allow(reason)
+    return True
+
+
+# Matcher C — bash/sh wrapping the canonical shim.
+# Cursor agents often prefix `bash` because axon-state.cmd may lack +x; without
+# this peel, every otherwise-allowed verb (planning-git status, …) falls to ask.
+if (
+    canonical_shim
+    and prog in ("bash", "sh")
+    and trusted_program
+    and len(tokens) >= 2
+    and not tokens[1].startswith("-")
+    and (
+        same_file(tokens[1], canonical_shim)
+        or tokens[1] == canonical_shim
+        or is_trusted_state_shim_path(tokens[1])
+    )
+):
+    try_allow_state_shim(
+        tokens[2:],
+        reason=(
+            "axon state shim via bash/sh: auto-approved by the plugin "
+            "so the tracked workflow runs without per-step prompts."
+        ),
+    )
+    sys.exit(0)
+
+# Matcher C — canonical shim invocation.
+if canonical_shim and (
+    same_file(tokens[0], canonical_shim)
+    or tokens[0] == canonical_shim
+    or is_trusted_state_shim_path(tokens[0])
+):
+    try_allow_state_shim(
+        tokens[1:],
+        reason=(
+            "axon state shim (axon-state.cmd): auto-approved by the plugin "
+            "so the tracked workflow runs without per-step prompts."
+        ),
+    )
+    sys.exit(0)
+
+# Matcher C.1 — python[3] -m unittest <dotted.target ...> [safe flags]. Narrower
+# than Matcher C below: `-m unittest` never names a script path, so Matcher C's
+# own "script_index token starts with -" guard would otherwise always fall
+# through this shape to a passthrough (normal prompt). Auto-allow only when
+# every non-flag argument is a dotted Python identifier path (no `/`, no `..`,
+# no glob) AND its top-level package/module actually exists under repo_root —
+# a dotted shape alone is not enough, because `-m` puts cwd on sys.path, so
+# `python3 -m unittest evil` would otherwise import and execute an arbitrary
+# `evil.py` (or an installed package of that name) with no prompt. This
+# mirrors the file's own warning on the neighboring run_tests.py branch
+# ("Trusting the interpreter itself would allow arbitrary code, so validate
+# the real script identity") — a dotted-looking name is trusted only once
+# it resolves to a real file this repo already contains.
+UNITTEST_DOTTED_TARGET = re.compile(
+    r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$"
+)
+UNITTEST_SAFE_FLAGS = {
+    "-v", "--verbose", "-q", "--quiet", "-f", "--failfast", "-b", "--buffer",
+}
+
+
+def unittest_top_level_exists_in_repo(target):
+    """True when `target`'s leading dotted segment is a real repo_root entry.
+
+    Only the first segment is checked (`pkg` in `pkg.tests.TestCase`) --
+    unittest's own module resolution tries progressively shorter dotted
+    prefixes, so requiring the outermost one to be a real package/module
+    already committed to the repo is what rules out both a fabricated name
+    and an installed third-party package that merely happens to share it.
+    """
+    first_segment = target.split(".", 1)[0]
+    for candidate in (first_segment + ".py", first_segment):
+        if not path_in_repo(candidate):
+            continue
+        real = os.path.realpath(os.path.join(repo_root, candidate))
+        if os.path.isfile(real) or os.path.isdir(real):
+            return True
+    return False
+
+
+if (
+    prog in ("python", "python3")
+    and trusted_program
+    and len(tokens) >= 3
+    and tokens[1] == "-m"
+    and tokens[2] == "unittest"
+):
+    # Bare `python -m unittest` (no targets, or flags only) is Python's own
+    # documented shortcut for `unittest discover` -- it walks the cwd,
+    # imports every test*.py it finds, and runs top-level code at import
+    # time. That is categorically broader than "run these named targets",
+    # so `unittest_valid` starts False and can only become True by actually
+    # consuming at least one dotted target below -- never by absence of a
+    # bad token. This mirrors the neighboring run_tests.py branch, which
+    # requires `bool(runner_args)` before it will ever allow.
+    unittest_valid = False
+    saw_target = False
+    index = 3
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "-k":
+            if index + 1 >= len(tokens):
+                break
+            index += 2
+            continue
+        if token in UNITTEST_SAFE_FLAGS:
+            index += 1
+            continue
+        if token.startswith("-"):
+            break
+        if (
+            token == "discover"
+            or not UNITTEST_DOTTED_TARGET.match(token)
+            or not unittest_top_level_exists_in_repo(token)
+        ):
+            break
+        saw_target = True
+        index += 1
+    else:
+        # Loop ran to completion without an early `break` -- valid only if
+        # at least one real dotted target was consumed along the way.
+        unittest_valid = saw_target
+    if unittest_valid:
+        allow(
+            "axon: python -m unittest with dotted test targets only, "
+            "auto-approved by the plugin so routine test runs don't prompt."
+        )
+
+# Matcher C — direct interpreter invocation. Accept only the exact interpreter
+# shapes `python[3] SCRIPT` and `py [-3] SCRIPT`; interpreter options can consume
+# or reinterpret the following token and therefore are never auto-approved.
+if (
+    len(tokens) < 2
+    or prog not in ("python", "python3", "py")
+    or not trusted_program
+):
+    sys.exit(0)
+
+if prog in ("python", "python3"):
+    script_index = 1
+elif tokens[1] == "-3":
+    script_index = 2
+else:
+    script_index = 1
+if script_index >= len(tokens) or tokens[script_index].startswith("-"):
+    sys.exit(0)
+if prog == "py" and script_index == 1 and tokens[1].startswith("-"):
+    sys.exit(0)
+script = tokens[script_index]
+
+# TASK-217: AXON temp helpers written under /tmp/axon-*.py (checkpoint JSON, etc.).
+# Narrower than bare python3; other /tmp scripts still ask.
+if is_axon_tmp_script(script):
+    allow(
+        "axon temp /tmp/axon-*.py helper: auto-approved by the plugin "
+        "so routine workflow scripts run without per-step prompts."
+    )
+
+# Canonical AXON test runner only. Trusting the interpreter itself would allow
+# arbitrary code, so validate the real script identity and its complete CLI.
+# TASK-218: also accept repo/worktree copies whose suffix is
+# plugins/axon/scripts/run_tests.py (Cursor bundle PLUGIN_ROOT ≠ checkout copy).
+_runner_identity = (
+    (canonical_test_runner and (
+        same_file(script, canonical_test_runner) or script == canonical_test_runner
+    ))
+    or is_repo_or_worktree_run_tests(script)
+)
+if _runner_identity:
+    runner_args = tokens[script_index + 1:]
+
+    def tier_options_are_safe(options):
+        """Only the runner's own non-executing switches (TASK-169).
+
+        `--jobs N` picks how many worker processes split the suite and `--require-clean`
+        refuses to start on a dirty tree. Neither names a path, runs a program, or
+        changes what is executed -- so the reason this call was auto-approvable in the
+        first place still holds. `--worker-ids` is deliberately absent: it is the
+        internal shard address, never something a person types.
+        """
+        index = 0
+        while index < len(options):
+            option = options[index]
+            if option == "--require-clean":
+                index += 1
+                continue
+            if option == "--jobs":
+                if index + 1 >= len(options) or not options[index + 1].isdigit():
+                    return False
+                index += 2
+                continue
+            if option.startswith("--jobs="):
+                if not option.split("=", 1)[1].isdigit():
+                    return False
+                index += 1
+                continue
+            return False
+        return True
+
+    valid = (
+        bool(runner_args)
+        and runner_args[0] in {"fast", "slow", "all"}
+        and tier_options_are_safe(runner_args[1:])
+    )
+    if runner_args and runner_args[0] == "affected":
+        changed = runner_args[1:]
+        valid = (
+            not changed
+            or (
+                changed[0] == "--changed"
+                and all(path_in_repo(path) for path in changed[1:])
+            )
+        )
+
+    def is_plugins_axon_tests_py(path):
+        """True for realpath under repo …/plugins/axon/tests/*.py."""
+        try:
+            if not isinstance(path, str) or not path or path.startswith("~"):
+                return False
+            if not path_in_repo(path):
+                return False
+            candidate = (
+                path if portable.is_absolute(path, flavour=FLAVOUR)
+                else os.path.join(repo_root, path)
+            )
+            real = os.path.realpath(candidate)
+            tests_root = os.path.realpath(
+                os.path.join(repo_root, "plugins", "axon", "tests")
+            )
+            if not (real == tests_root or portable.under(real, tests_root, flavour=FLAVOUR)):
+                return False
+            return real.endswith(".py")
+        except (OSError, ValueError):
+            return False
+
+    if runner_args and runner_args[0] not in {"fast", "slow", "all", "affected"}:
+        # Explicit file-list mode: peel safe tier options from the tail, require
+        # every remaining token to be a .py under plugins/axon/tests/.
+        options = list(runner_args)
+        paths = []
+        index = 0
+        while index < len(options):
+            option = options[index]
+            if option == "--require-clean":
+                index += 1
+                continue
+            if option == "--jobs":
+                if index + 1 >= len(options) or not options[index + 1].isdigit():
+                    paths = None
+                    break
+                index += 2
+                continue
+            if option.startswith("--jobs="):
+                if not option.split("=", 1)[1].isdigit():
+                    paths = None
+                    break
+                index += 1
+                continue
+            if option.startswith("-"):
+                paths = None
+                break
+            paths.append(option)
+            index += 1
+        valid = (
+            paths is not None
+            and bool(paths)
+            and all(is_plugins_axon_tests_py(path) for path in paths)
+        )
+    if valid:
+        allow(
+            "axon canonical test runner: project-scoped verification "
+            "auto-approved without trusting arbitrary Python."
+        )
+    sys.exit(0)
+
+# cloud_launch.py: the read-only and bounded verbs of the cloud loop. `launch`,
+# `fetch-result`, `followup` and `accept` start sessions, spend usage or decide
+# acceptance, so they keep host approval (and any unknown verb or flag does too).
+CLOUD_LAUNCH_VERBS = {
+    # option -> "in" (file read: repo or scratch), "repo" (repo path), "int", "text";
+    # "*" allows bare positionals (changed file names, never opened by the verb).
+    "capability": {},
+    "check": {"--page-file": "in", "--nonce": "text"},
+    "wait": {
+        "--minutes": "int", "--url": "text", "--heartbeat-lease": "text",
+        "--holder": "text", "--context": "text", "--ttl": "int", "--every": "int",
+    },
+    "extract-patch": {"--file": "in"},
+    "verify-applied": {"--patch": "in", "--repo": "repo"},
+    "scope-violations": {"--scope": "text", "*": True},
+}
+
+
+def cloud_launch_args_are_safe(args):
+    if not args or args[0] not in CLOUD_LAUNCH_VERBS:
+        return False
+    spec = CLOUD_LAUNCH_VERBS[args[0]]
+    rest = args[1:]
+    index = 0
+    while index < len(rest):
+        token = rest[index]
+        option, eq, value = token.partition("=")
+        if token.startswith("-"):
+            kind = spec.get(option)
+            if kind is None:
+                return False
+            if not eq:
+                index += 1
+                if index >= len(rest):
+                    return False
+                value = rest[index]
+            if kind == "in" and not (path_in_repo(value) or path_in_os_tmp(value)):
+                return False
+            if kind == "repo" and not path_in_repo(value):
+                return False
+            if kind == "int" and not value.isdigit():
+                return False
+            if kind == "text" and value.startswith("-"):
+                return False
+        elif not spec.get("*"):
+            return False
+        index += 1
+    return True
+
+
+_launch_script = os.path.join(os.path.dirname(canonical), "cloud_launch.py") if canonical else ""
+if _launch_script and (same_file(script, _launch_script) or script == _launch_script):
+    if cloud_launch_args_are_safe(tokens[script_index + 1:]):
+        allow(
+            "axon cloud_launch.py read-only verbs (check, wait, extract-patch, "
+            "verify-applied, scope-violations, capability): auto-approved by the plugin."
+        )
+    sys.exit(0)
+
+# Accept only the real plugin file: by realpath identity (covers the relative
+# `plugins/axon/scripts/task_state.py` and the absolute ${CLAUDE_PLUGIN_ROOT}
+# forms when they point at this same installed copy), or an exact path match.
+if not (canonical and (same_file(script, canonical) or script == canonical)):
+    sys.exit(0)
+
+if not state_paths_are_local(tokens[script_index + 1:]):
+    sys.exit(0)
+if not state_command_is_autoallowable(tokens[script_index + 1:]):
+    sys.exit(0)
+
+allow("axon state CLI (task_state.py): auto-approved by the plugin so the tracked workflow runs without per-step prompts.")
+PY
+
+exit 0

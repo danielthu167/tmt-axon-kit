@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Cursor beforeShellExecution adapter: wrap Claude PreToolUse classifier.
+#
+# Reads Cursor hook JSON on stdin (expects top-level "command", or nested
+# tool_input.command). Invokes the sibling hooks/pre-tool-use with a Claude-shaped
+# Bash payload, then maps the decision to Cursor permission JSON:
+#   allow → {"permission":"allow"}
+#   deny  → {"permission":"deny","agent_message":...}
+#   empty / other / errors → {"permission":"ask"}
+#
+# Fail-open: never non-zero-exit in a way that blocks the Agent session.
+
+set -uo pipefail
+
+HOOK_PARENT="${BASH_SOURCE[0]%/*}"
+if [ "$HOOK_PARENT" = "${BASH_SOURCE[0]}" ]; then
+  HOOK_PARENT="."
+fi
+SCRIPT_DIR="$(cd -P -- "$HOOK_PARENT" 2>/dev/null && pwd)"
+PRE_TOOL_USE="${SCRIPT_DIR}/pre-tool-use"
+
+payload=""
+IFS= read -r -d '' payload || true
+
+ask() {
+  printf '%s\n' '{"permission":"ask"}'
+  exit 0
+}
+
+if [ ! -x "$PRE_TOOL_USE" ] && [ ! -f "$PRE_TOOL_USE" ]; then
+  ask
+fi
+
+# Prefer a PATH python3; fail open if missing (same posture as pre-tool-use).
+PYTHON_EXE="$(command -v python3 2>/dev/null || true)"
+if [ -z "$PYTHON_EXE" ]; then
+  PYTHON_EXE="$(command -v python 2>/dev/null || true)"
+fi
+if [ -z "$PYTHON_EXE" ]; then
+  ask
+fi
+
+export AXON_CURSOR_PAYLOAD="$payload"
+export AXON_PRE_TOOL_USE="$PRE_TOOL_USE"
+"$PYTHON_EXE" - <<'PY' || ask
+import json
+import os
+import subprocess
+import sys
+
+def ask():
+    print(json.dumps({"permission": "ask"}))
+    sys.exit(0)
+
+raw = os.environ.get("AXON_CURSOR_PAYLOAD", "")
+pre = os.environ.get("AXON_PRE_TOOL_USE", "")
+if not pre or not os.path.isfile(pre):
+    ask()
+
+try:
+    data = json.loads(raw) if raw.strip() else {}
+except Exception:
+    ask()
+
+if not isinstance(data, dict):
+    ask()
+
+cmd = data.get("command")
+if not isinstance(cmd, str) or not cmd.strip():
+    nested = data.get("tool_input")
+    if isinstance(nested, dict):
+        cmd = nested.get("command")
+if not isinstance(cmd, str) or not cmd.strip():
+    ask()
+
+claude_payload = json.dumps({
+    "tool_name": "Bash",
+    "tool_input": {"command": cmd},
+})
+
+try:
+    proc = subprocess.run(
+        ["bash", pre],
+        input=claude_payload,
+        capture_output=True,
+        text=True,
+        env=os.environ.copy(),
+    )
+except Exception:
+    ask()
+
+out = (proc.stdout or "").strip()
+if not out:
+    ask()
+
+try:
+    parsed = json.loads(out)
+except Exception:
+    ask()
+
+hso = parsed.get("hookSpecificOutput") if isinstance(parsed, dict) else None
+if not isinstance(hso, dict):
+    ask()
+
+decision = hso.get("permissionDecision")
+if decision == "allow":
+    print(json.dumps({"permission": "allow"}))
+    sys.exit(0)
+if decision == "deny":
+    reason = hso.get("permissionDecisionReason") or "axon: shell hygiene deny"
+    print(json.dumps({
+        "permission": "deny",
+        "agent_message": reason,
+    }))
+    sys.exit(0)
+
+ask()
+PY
+# Python already printed a Cursor decision; keep fail-open exit.
+exit 0

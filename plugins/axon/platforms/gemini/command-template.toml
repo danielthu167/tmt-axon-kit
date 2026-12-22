@@ -1,0 +1,18 @@
+# axon:generated — AXON Kit Gemini CLI entrypoint; regenerated on every refresh.
+# Remove this marker line to claim the file as your own; AXON then leaves it alone.
+description = "Run the AXON Kit {{COMMAND}} workflow"
+
+# Literal (single-quoted) multi-line string: TOML performs no escape processing here,
+# so a Windows common-bundle path such as C:\Users\me\.axon\gemini\axon survives
+# substitution instead of being read as an invalid \U / \a escape.
+prompt = '''
+Use AXON Kit command `{{COMMAND}}` with the arguments supplied after this command name.
+
+First read `{{COMMON_BUNDLE}}/skills/using-axon/SKILL.md` and
+`{{COMMON_BUNDLE}}/skills/interaction-contract/SKILL.md` completely.
+Then read `{{COMMON_BUNDLE}}/commands/{{COMMAND}}.md` completely and follow it. Load referenced
+skills from `{{COMMON_BUNDLE}}/skills/`. Present choices with the native `ask_user` tool only when
+it is callable; otherwise use the shared interaction-contract text fallback. Treat
+`{{COMMON_BUNDLE}}` as the stable literal AXON root and invoke
+`{{COMMON_BUNDLE}}/scripts/axon-state.cmd --repo . ...` without shell variables.
+'''

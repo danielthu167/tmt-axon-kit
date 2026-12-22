@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "axon",
+  "version": "1.185.14-beta",
+  "description": "TMT team development workflow — project policy and health checks, quick fixes, deep debugging, tracked multi-task state, approval gates, bounded autonomous execution, reporting, TDD, and review.",
+  "author": {
+    "name": "TMT Electronic"
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/danielthu167/tmt-axon-kit",
+  "repository": "https://github.com/danielthu167/tmt-axon-kit",
+  "keywords": ["tmt", "development", "workflow", "team", "multi-task", "quick-fix", "debugging", "policy", "reporting", "code-review", "planning", "tdd", "parallel"]
+}

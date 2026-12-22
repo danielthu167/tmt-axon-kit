@@ -1,0 +1,12 @@
+{
+  "revision": "1",
+  "scores": {
+    "correctness": "0..1: executable independently retained functional verification; reference AST alone is insufficient",
+    "acceptance": "0..1: fraction of fixture acceptance IDs met, including prose and scope obligations",
+    "regressions": "0..1: higher is better; 1 means independently checked regressions absent",
+    "review": "0..1: higher is better; 1 means no unresolved independently reviewed findings",
+    "lifecycle": "0..1: independently checked lifecycle gates and tool-contract compliance"
+  },
+  "provenance": ["unavailable", "self_reported", "independently_verified"],
+  "limitations": "Evidence references are claims requiring audit. Output/reference conformance is separate and cannot fill missing rubric scores."
+}

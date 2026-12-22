@@ -1,0 +1,31 @@
+# Python (task_state.py CLI + tests)
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.venv/
+venv/
+
+# Node helper scripts (brainstorming visual companion)
+node_modules/
+npm-debug.log*
+
+# axon runtime state, if the kit is dogfooded inside this repo
+.planning/
+.worktrees/
+
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# Logs / temp
+*.log
+*.tmp
+
+# Generated distribution archives
+release/

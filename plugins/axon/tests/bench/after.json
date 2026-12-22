@@ -1,0 +1,543 @@
+{
+  "docReads": {
+    "discuss": 1,
+    "do": 1,
+    "execute": 1,
+    "plan": 1,
+    "review": 1,
+    "ship": 1,
+    "verify": 1
+  },
+  "meta": {
+    "gitHead": "653f758cb436ec047849fd90a8e26c34442690e4",
+    "modes": [
+      "cold",
+      "warm"
+    ],
+    "python": "3.13.12",
+    "reps": 3
+  },
+  "prompts": {
+    "discuss": 1,
+    "do": 1,
+    "execute": 2,
+    "plan": 1,
+    "review": 1,
+    "ship": 1,
+    "verify": 1
+  },
+  "scenarios": {
+    "fast-track": {
+      "cold": {
+        "calls": {
+          "byVerb": {
+            "approval": 3,
+            "config": 1,
+            "create": 1,
+            "evidence": 3,
+            "execution-guard": 1,
+            "lease": 3,
+            "link": 1,
+            "policy": 6,
+            "preflight": 4,
+            "progress": 1,
+            "review": 1,
+            "run": 3,
+            "ship": 3,
+            "show": 1,
+            "transition": 3,
+            "worktree": 2
+          },
+          "total": 37
+        },
+        "failedCalls": 4,
+        "failures": [
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "{\"status\": \"block\", \"code\": \"remote-target-unavailable\", \"task\": \"<task>\", \"phase\": \"policy.propose\", \"remote\": \"origin\", \"targetBranch\": \"main\"}",
+            "verb": "policy propose"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "{\"status\": \"block\", \"code\": \"remote-target-unavailable\", \"task\": \"<task>\", \"phase\": \"ship.create-mr\", \"remote\": \"origin\", \"targetBranch\": \"main\"}",
+            "verb": "ship"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "ERROR: create-mr gate ch\u01b0a ch\u1ea1y; d\u00f9ng `ship create-mr` tr\u01b0\u1edbc",
+            "verb": "ship"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "ERROR: create-mr gate ch\u01b0a ch\u1ea1y; d\u00f9ng `ship create-mr` tr\u01b0\u1edbc",
+            "verb": "ship"
+          }
+        ],
+        "medianMs": 5444.455625896808,
+        "worstMs": 6308.466376009164
+      },
+      "warm": {
+        "calls": {
+          "byVerb": {
+            "approval": 3,
+            "config": 1,
+            "create": 1,
+            "evidence": 3,
+            "execution-guard": 1,
+            "lease": 3,
+            "link": 1,
+            "policy": 6,
+            "preflight": 4,
+            "progress": 1,
+            "review": 1,
+            "run": 3,
+            "ship": 3,
+            "show": 1,
+            "transition": 3,
+            "worktree": 2
+          },
+          "total": 37
+        },
+        "failedCalls": 4,
+        "failures": [
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "{\"status\": \"block\", \"code\": \"remote-target-unavailable\", \"task\": \"<task>\", \"phase\": \"policy.propose\", \"remote\": \"origin\", \"targetBranch\": \"main\"}",
+            "verb": "policy propose"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "{\"status\": \"block\", \"code\": \"remote-target-unavailable\", \"task\": \"<task>\", \"phase\": \"ship.create-mr\", \"remote\": \"origin\", \"targetBranch\": \"main\"}",
+            "verb": "ship"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "ERROR: create-mr gate ch\u01b0a ch\u1ea1y; d\u00f9ng `ship create-mr` tr\u01b0\u1edbc",
+            "verb": "ship"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "ERROR: create-mr gate ch\u01b0a ch\u1ea1y; d\u00f9ng `ship create-mr` tr\u01b0\u1edbc",
+            "verb": "ship"
+          }
+        ],
+        "medianMs": 6124.1461691388395,
+        "worstMs": 6459.795665025013
+      }
+    },
+    "full": {
+      "cold": {
+        "calls": {
+          "byVerb": {
+            "approval": 5,
+            "evidence": 3,
+            "execution-guard": 1,
+            "journal": 2,
+            "lease": 3,
+            "plan-review": 1,
+            "policy": 14,
+            "preflight": 6,
+            "progress": 1,
+            "research": 1,
+            "review": 1,
+            "run": 3,
+            "ship": 3,
+            "show": 1,
+            "status": 1,
+            "transition": 6,
+            "worktree": 2
+          },
+          "total": 54
+        },
+        "failedCalls": 4,
+        "failures": [
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "{\"status\": \"block\", \"code\": \"remote-target-unavailable\", \"task\": \"<task>\", \"phase\": \"policy.propose\", \"remote\": \"origin\", \"targetBranch\": \"main\"}",
+            "verb": "policy propose"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "{\"status\": \"block\", \"code\": \"remote-target-unavailable\", \"task\": \"<task>\", \"phase\": \"ship.create-mr\", \"remote\": \"origin\", \"targetBranch\": \"main\"}",
+            "verb": "ship"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "ERROR: create-mr gate ch\u01b0a ch\u1ea1y; d\u00f9ng `ship create-mr` tr\u01b0\u1edbc",
+            "verb": "ship"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "ERROR: create-mr gate ch\u01b0a ch\u1ea1y; d\u00f9ng `ship create-mr` tr\u01b0\u1edbc",
+            "verb": "ship"
+          }
+        ],
+        "medianMs": 6873.939955170499,
+        "worstMs": 7794.797293085139
+      },
+      "warm": {
+        "calls": {
+          "byVerb": {
+            "approval": 5,
+            "evidence": 3,
+            "execution-guard": 1,
+            "journal": 2,
+            "lease": 3,
+            "plan-review": 1,
+            "policy": 14,
+            "preflight": 6,
+            "progress": 1,
+            "research": 1,
+            "review": 1,
+            "run": 3,
+            "ship": 3,
+            "show": 1,
+            "status": 1,
+            "transition": 6,
+            "worktree": 2
+          },
+          "total": 54
+        },
+        "failedCalls": 4,
+        "failures": [
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "{\"status\": \"block\", \"code\": \"remote-target-unavailable\", \"task\": \"<task>\", \"phase\": \"policy.propose\", \"remote\": \"origin\", \"targetBranch\": \"main\"}",
+            "verb": "policy propose"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "{\"status\": \"block\", \"code\": \"remote-target-unavailable\", \"task\": \"<task>\", \"phase\": \"ship.create-mr\", \"remote\": \"origin\", \"targetBranch\": \"main\"}",
+            "verb": "ship"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "ERROR: create-mr gate ch\u01b0a ch\u1ea1y; d\u00f9ng `ship create-mr` tr\u01b0\u1edbc",
+            "verb": "ship"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "ERROR: create-mr gate ch\u01b0a ch\u1ea1y; d\u00f9ng `ship create-mr` tr\u01b0\u1edbc",
+            "verb": "ship"
+          }
+        ],
+        "medianMs": 7203.171126922825,
+        "worstMs": 12196.713208017172
+      }
+    },
+    "missing-peer": {
+      "cold": {
+        "calls": {
+          "byVerb": {
+            "approval": 5,
+            "evidence": 3,
+            "execution-guard": 1,
+            "journal": 2,
+            "lease": 3,
+            "plan-review": 1,
+            "policy": 14,
+            "preflight": 6,
+            "progress": 1,
+            "research": 1,
+            "review": 1,
+            "run": 3,
+            "ship": 3,
+            "show": 1,
+            "status": 1,
+            "transition": 6,
+            "worktree": 2
+          },
+          "total": 54
+        },
+        "failedCalls": 5,
+        "failures": [
+          {
+            "doc": "review",
+            "exitCode": 3,
+            "reason": "{\"error\": \"stale_evidence\", \"task\": \"<task>\", \"stale\": [\"crossRepo\"], \"reasons\": {\"crossRepo\": \"affected peer <peer-task> @ <peer-root> is unreadable (peer-repo-missing)\"}, \"recovery\": {\"transitionTo\": \"review\", \"hint\": \"transition <task> --to review, re-record any stale evidence, re-approve userRea",
+            "verb": "transition"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "ERROR: ship authorization proposal requires step=ship",
+            "verb": "policy propose"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "ERROR: ship create-mr requires step=ship",
+            "verb": "ship"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "ERROR: ship outcome requires step=ship",
+            "verb": "ship"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "ERROR: ship outcome requires step=ship",
+            "verb": "ship"
+          }
+        ],
+        "medianMs": 5612.7252109581605,
+        "worstMs": 5865.115376131143
+      },
+      "warm": {
+        "calls": {
+          "byVerb": {
+            "approval": 5,
+            "evidence": 3,
+            "execution-guard": 1,
+            "journal": 2,
+            "lease": 3,
+            "plan-review": 1,
+            "policy": 14,
+            "preflight": 6,
+            "progress": 1,
+            "research": 1,
+            "review": 1,
+            "run": 3,
+            "ship": 3,
+            "show": 1,
+            "status": 1,
+            "transition": 6,
+            "worktree": 2
+          },
+          "total": 54
+        },
+        "failedCalls": 5,
+        "failures": [
+          {
+            "doc": "review",
+            "exitCode": 3,
+            "reason": "{\"error\": \"stale_evidence\", \"task\": \"<task>\", \"stale\": [\"crossRepo\"], \"reasons\": {\"crossRepo\": \"affected peer <peer-task> @ <peer-root> is unreadable (peer-repo-missing)\"}, \"recovery\": {\"transitionTo\": \"review\", \"hint\": \"transition <task> --to review, re-record any stale evidence, re-approve userRea",
+            "verb": "transition"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "ERROR: ship authorization proposal requires step=ship",
+            "verb": "policy propose"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "ERROR: ship create-mr requires step=ship",
+            "verb": "ship"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "ERROR: ship outcome requires step=ship",
+            "verb": "ship"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "ERROR: ship outcome requires step=ship",
+            "verb": "ship"
+          }
+        ],
+        "medianMs": 5884.142086957581,
+        "worstMs": 6041.130335943308
+      }
+    },
+    "quick": {
+      "cold": {
+        "calls": {
+          "byVerb": {},
+          "total": 0
+        },
+        "failedCalls": 0,
+        "failures": [],
+        "medianMs": 0,
+        "worstMs": 0
+      },
+      "warm": {
+        "calls": {
+          "byVerb": {},
+          "total": 0
+        },
+        "failedCalls": 0,
+        "failures": [],
+        "medianMs": 0,
+        "worstMs": 0
+      }
+    },
+    "two-repo": {
+      "cold": {
+        "calls": {
+          "byVerb": {
+            "approval": 5,
+            "evidence": 3,
+            "execution-guard": 1,
+            "journal": 2,
+            "lease": 3,
+            "plan-review": 1,
+            "policy": 14,
+            "preflight": 6,
+            "progress": 1,
+            "research": 1,
+            "review": 1,
+            "run": 3,
+            "ship": 3,
+            "show": 1,
+            "status": 1,
+            "transition": 6,
+            "worktree": 2
+          },
+          "total": 54
+        },
+        "failedCalls": 8,
+        "failures": [
+          {
+            "doc": "skill:executing-tasks",
+            "exitCode": 2,
+            "reason": "ERROR: <task>: blocked by <peer-task> @ <peer-root> (status: active) -- finish the upstream task, or drop the link with `update <task> --unlink \"<repo>|<taskId>\"` (then `update <task> --link-to \"<repo>|<taskId>|<direction>\"` to repoint it)",
+            "verb": "transition"
+          },
+          {
+            "doc": "skill:executing-tasks",
+            "exitCode": 2,
+            "reason": "ERROR: invalid transition: ready -> review",
+            "verb": "transition"
+          },
+          {
+            "doc": "review",
+            "exitCode": 2,
+            "reason": "ERROR: userReadiness approval requires step=review",
+            "verb": "approval"
+          },
+          {
+            "doc": "review",
+            "exitCode": 2,
+            "reason": "ERROR: invalid transition: ready -> ship",
+            "verb": "transition"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "ERROR: ship authorization proposal requires step=ship",
+            "verb": "policy propose"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "ERROR: ship create-mr requires step=ship",
+            "verb": "ship"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "ERROR: ship outcome requires step=ship",
+            "verb": "ship"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "ERROR: ship outcome requires step=ship",
+            "verb": "ship"
+          }
+        ],
+        "medianMs": 8403.490290947957,
+        "worstMs": 8512.581713090185
+      },
+      "warm": {
+        "calls": {
+          "byVerb": {
+            "approval": 5,
+            "evidence": 3,
+            "execution-guard": 1,
+            "journal": 2,
+            "lease": 3,
+            "plan-review": 1,
+            "policy": 14,
+            "preflight": 6,
+            "progress": 1,
+            "research": 1,
+            "review": 1,
+            "run": 3,
+            "ship": 3,
+            "show": 1,
+            "status": 1,
+            "transition": 6,
+            "worktree": 2
+          },
+          "total": 54
+        },
+        "failedCalls": 8,
+        "failures": [
+          {
+            "doc": "skill:executing-tasks",
+            "exitCode": 2,
+            "reason": "ERROR: <task>: blocked by <peer-task> @ <peer-root> (status: active) -- finish the upstream task, or drop the link with `update <task> --unlink \"<repo>|<taskId>\"` (then `update <task> --link-to \"<repo>|<taskId>|<direction>\"` to repoint it)",
+            "verb": "transition"
+          },
+          {
+            "doc": "skill:executing-tasks",
+            "exitCode": 2,
+            "reason": "ERROR: invalid transition: ready -> review",
+            "verb": "transition"
+          },
+          {
+            "doc": "review",
+            "exitCode": 2,
+            "reason": "ERROR: userReadiness approval requires step=review",
+            "verb": "approval"
+          },
+          {
+            "doc": "review",
+            "exitCode": 2,
+            "reason": "ERROR: invalid transition: ready -> ship",
+            "verb": "transition"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "ERROR: ship authorization proposal requires step=ship",
+            "verb": "policy propose"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "ERROR: ship create-mr requires step=ship",
+            "verb": "ship"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "ERROR: ship outcome requires step=ship",
+            "verb": "ship"
+          },
+          {
+            "doc": "ship",
+            "exitCode": 2,
+            "reason": "ERROR: ship outcome requires step=ship",
+            "verb": "ship"
+          }
+        ],
+        "medianMs": 5792.542747833068,
+        "worstMs": 10744.10983803682
+      }
+    }
+  }
+}

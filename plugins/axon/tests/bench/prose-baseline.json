@@ -1,0 +1,43 @@
+{
+  "budgets": {
+    "interaction-contract": 30000,
+    "task-state": 26000
+  },
+  "commandLoad": {
+    "about": 3089,
+    "axon": 125429,
+    "caveman": 117204,
+    "clarify": 72663,
+    "debug": 166411,
+    "diff": 120904,
+    "discuss": 130739,
+    "do": 144829,
+    "execute": 173634,
+    "explore": 145542,
+    "make-image": 57635,
+    "make-marketplace": 61410,
+    "make-product-doc": 62038,
+    "make-slide": 58815,
+    "make-solution-doc": 65471,
+    "orchestrate": 247719,
+    "plan": 143765,
+    "project": 133896,
+    "quick": 67756,
+    "report": 114028,
+    "review": 152504,
+    "rule": 126622,
+    "ship": 184871,
+    "slides": 63445,
+    "task": 178681,
+    "tasks": 122166,
+    "verify": 140040,
+    "work": 90794,
+    "workspaces": 122400,
+    "write-content": 59457
+  },
+  "coreSizes": {
+    "interaction-contract": 55384,
+    "task-state": 55254
+  },
+  "taskLoad": 925553
+}

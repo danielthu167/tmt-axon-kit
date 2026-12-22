@@ -1,0 +1,32 @@
+{
+  "name": "tmt-plugins-official",
+  "owner": {
+    "name": "TMT Electronic",
+    "email": "contact@tmtelectronic.com"
+  },
+  "description": "TMT plugin marketplace for development workflow tools.",
+  "version": "1.185.14-beta",
+  "plugins": [
+    {
+      "name": "axon",
+      "source": "./plugins/axon",
+      "description": "TMT team development workflow with project policy, health checks, quick fixes, deep debugging, tracked tasks, approval gates, bounded autonomous execution, reporting, TDD, and review.",
+      "category": "development",
+      "keywords": [
+        "tmt",
+        "development",
+        "workflow",
+        "team",
+        "multi-task",
+        "quick-fix",
+        "debugging",
+        "policy",
+        "reporting",
+        "tdd",
+        "code-review",
+        "planning",
+        "parallel"
+      ]
+    }
+  ]
+}

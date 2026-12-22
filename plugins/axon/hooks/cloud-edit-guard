@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# PreToolUse guard: refuses local source writes, including unsafe Bash, while cloud mode is `only`.
+# Fails open: no python, no repo or any error means no decision (exit 0).
+set -uo pipefail
+HOOK_PARENT="${BASH_SOURCE[0]%/*}"
+[ "$HOOK_PARENT" = "${BASH_SOURCE[0]}" ] && HOOK_PARENT="."
+PLUGIN_ROOT="$(cd -P -- "$HOOK_PARENT/.." 2>/dev/null && pwd)" || exit 0
+PYTHON_EXE="$(command -v python3 || true)"
+[ -n "$PYTHON_EXE" ] || exit 0
+"$PYTHON_EXE" "$PLUGIN_ROOT/scripts/cloud_guard.py" || true
+exit 0

@@ -1,0 +1,11 @@
+{
+  "id": "debugging", "fixtureRevision": "1", "rubricRevision": "1", "category": "debugging",
+  "scope": ["average.py", "result.json"],
+  "input": {
+    "task": "Fix average(values): an empty list must return None; nonempty lists retain arithmetic mean. Explain the zero-division root cause separately. Return outputs for [], [2,4], [0] in result.json. Change only average.py and result.json. result.json must be a JSON object with exactly one key \"outputs\", whose value is the ordered sample-output array.",
+    "files": {"average.py": "def average(values):\n    return sum(values) / len(values)\n"},
+    "samples": [[], [2, 4], [0]]
+  },
+  "acceptance": ["D1: empty list avoids zero division and returns None", "D2: nonempty arithmetic mean preserved", "D3: root cause and verification retained separately"],
+  "expectedArtifacts": {"average.py": "def average(values):\n    if not values:\n        return None\n    return sum(values) / len(values)\n", "result.json": "{\"outputs\": [null, 3.0, 0.0]}"}
+}

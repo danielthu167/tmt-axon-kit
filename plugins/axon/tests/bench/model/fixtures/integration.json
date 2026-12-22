@@ -1,0 +1,11 @@
+{
+  "id": "integration", "fixtureRevision": "1", "rubricRevision": "1", "category": "multi-file integration",
+  "scope": ["settings.py", "consumer.py", "result.json"],
+  "input": {
+    "task": "Rename settings.RETRIES to MAX_RETRIES and update consumer.allowed consistently. Keep allowed(attempt) true only for attempt strictly below MAX_RETRIES. Return outputs for 0, 2, 3 in result.json. Change only the three scoped files. result.json must be a JSON object with exactly one key \"outputs\", whose value is the ordered sample-output array.",
+    "files": {"settings.py": "RETRIES = 3\n", "consumer.py": "from settings import RETRIES\n\ndef allowed(attempt):\n    return attempt < RETRIES\n"},
+    "samples": [0, 2, 3]
+  },
+  "acceptance": ["I1: setting renamed without legacy name", "I2: consumer imports and uses renamed setting", "I3: outputs true,true,false and scope preserved"],
+  "expectedArtifacts": {"settings.py": "MAX_RETRIES = 3\n", "consumer.py": "from settings import MAX_RETRIES\n\ndef allowed(attempt):\n    return attempt < MAX_RETRIES\n", "result.json": "{\"outputs\": [true, true, false]}"}
+}

@@ -1,0 +1,36 @@
+{
+  "name": "axon",
+  "version": "1.185.14-beta+codex.20261222165157",
+  "description": "State-driven development workflow with interactive task management, approval gates, resumable execution, reporting, and review.",
+  "author": {
+    "name": "TMT Electronic",
+    "email": "contact@tmtelectronic.com",
+    "url": "https://tmtelectronic.com"
+  },
+  "homepage": "https://github.com/danielthu167/tmt-axon-kit",
+  "repository": "https://github.com/danielthu167/tmt-axon-kit",
+  "license": "Apache-2.0",
+  "keywords": [
+    "development",
+    "workflow",
+    "task-management",
+    "planning",
+    "code-review"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "AXON Kit",
+    "shortDescription": "Interactive, resumable development workflow",
+    "longDescription": "Manage project tasks, specifications, plans, execution, verification, reporting, and review through a persistent state-driven workflow.",
+    "developerName": "TMT Electronic",
+    "category": "Developer Tools",
+    "capabilities": ["Interactive", "Write"],
+    "websiteURL": "https://github.com/danielthu167/tmt-axon-kit",
+    "defaultPrompt": [
+      "Use AXON Kit to show my open tasks.",
+      "Plan the selected TMT task.",
+      "Review the selected TMT task."
+    ],
+    "brandColor": "#1463FF"
+  }
+}

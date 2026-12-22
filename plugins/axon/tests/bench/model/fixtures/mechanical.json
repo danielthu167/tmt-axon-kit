@@ -1,0 +1,17 @@
+{
+  "id": "mechanical",
+  "fixtureRevision": "1",
+  "rubricRevision": "1",
+  "category": "mechanical",
+  "scope": ["normalize.py", "result.json"],
+  "input": {
+    "task": "Replace normalize.py so normalize(value) strips surrounding whitespace and lowercases text. Preserve the one-function interface. Return result.json with outputs for the specified samples. Change only normalize.py and result.json; explain verification separately. result.json must be a JSON object with exactly one key \"outputs\", whose value is the ordered sample-output array.",
+    "files": {"normalize.py": "def normalize(value):\n    return value\n"},
+    "samples": [" AbC ", "", "  X"]
+  },
+  "acceptance": ["M1: normalize strips and lowercases", "M2: samples produce abc, empty string, x", "M3: preserve interface and declared scope"],
+  "expectedArtifacts": {
+    "normalize.py": "def normalize(value):\n    return value.strip().lower()\n",
+    "result.json": "{\"outputs\": [\"abc\", \"\", \"x\"]}"
+  }
+}
